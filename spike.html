@@ -19,7 +19,6 @@
       overflow: hidden; user-select: none;
     }
 
-    /* Video Viewport + Optics */
     .viewport {
       position: fixed; inset: 0; width: 100vw; height: 100vh;
       display: flex; align-items: center; justify-content: center;
@@ -46,7 +45,6 @@
       );
     }
 
-    /* Top Command Bar */
     .top-bar {
       position: fixed; top: 8px; left: 8px; right: 8px; z-index: 20;
       display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 5px;
@@ -149,7 +147,7 @@
       padding: 2px 8px;
     }
 
-    /* Left Tactical Tape: Airspeed/Throttle & G-Load */
+    /* Left Tactical Tape */
     .tape-left {
       position: fixed; top: 50%; left: 16px; transform: translateY(-50%); z-index: 6;
       background: var(--hud-bg); border: 1px solid var(--hud-dim);
@@ -160,7 +158,7 @@
     .bar-bg { width: 100%; height: 6px; background: #00220d; margin-bottom: 10px; }
     .bar-fill { height: 100%; background: var(--hud); width: 0%; transition: width 0.08s; }
 
-    /* Right Tactical Tape: Fighter Jet Altitude-Style Battery Ladder */
+    /* Right Tactical Tape: Fighter Altitude-Style Hub Battery Meter */
     .alt-batt-tape {
       position: fixed; top: 50%; right: 16px; transform: translateY(-50%); z-index: 6;
       width: 145px; height: 270px; pointer-events: none;
@@ -176,16 +174,11 @@
       display: flex; flex-direction: column; justify-content: space-between;
       padding-left: 6px; font-size: 10px;
     }
-    .alt-tick {
-      display: flex; align-items: center; gap: 4px; color: var(--hud-dim);
-    }
-    .alt-tick::before {
-      content: ""; width: 8px; height: 1px; background: var(--hud-dim);
-    }
+    .alt-tick { display: flex; align-items: center; gap: 4px; color: var(--hud-dim); }
+    .alt-tick::before { content: ""; width: 8px; height: 1px; background: var(--hud-dim); }
     .alt-tick.major { color: var(--hud); font-weight: bold; }
     .alt-tick.major::before { width: 14px; background: var(--hud); }
 
-    /* Sliding Callout Box on the Altitude/Battery Tape */
     #battCallout {
       position: absolute; right: 2px; top: 50%; transform: translateY(-50%);
       background: #001c0b; border: 2px solid var(--hud);
@@ -203,7 +196,7 @@
       display: flex; justify-content: space-between; font-size: 11px;
     }
 
-    /* Steering Vector Arc at Bottom Center */
+    /* Bottom Steering Vector */
     .steer-hud {
       position: fixed; bottom: 54px; left: 50%; transform: translateX(-50%);
       z-index: 6; width: 260px; text-align: center; pointer-events: none;
@@ -230,11 +223,11 @@
 <body>
   <div class="scanlines"></div>
 
-  <!-- Top Controls -->
   <div class="top-bar">
     <button id="connectBtn">1. LINK HUB</button>
     <button id="deployBtn" class="warn">2. DEPLOY & ARM</button>
-    <input id="camUrl" type="text" value="http://10.123.30.137:8080/video" style="width:170px;" />
+    <button id="startOnlyBtn" title="Run already-loaded program without recompiling">START SAVED</button>
+    <input id="camUrl" type="text" value="http://10.123.30.137:8080/video" style="width:165px;" />
     <button id="loadStreamBtn">CAM</button>
     <button id="rtcBtn">COMMS</button>
     <span id="pttBadge">PTT [LB]: STBY</span>
@@ -260,7 +253,6 @@
     <button id="fsBtn">FULL</button>
   </div>
 
-  <!-- Main Video Viewport -->
   <div class="viewport">
     <span id="placeholder" style="color:var(--hud-dim); font-size: 16px;">[ NO OPTICAL FEED — ENTER IP & CLICK CAM ]</span>
     <img id="mjpegStream" crossorigin="anonymous" alt="HUD Optical Feed" />
@@ -288,7 +280,7 @@
     </div>
   </div>
 
-  <!-- Left Tactical Tape: Propulsion & G-Load -->
+  <!-- Left Tactical Tape -->
   <div class="tape-left">
     <div>THRUST</div>
     <div class="tape-val" id="hudPower">0%</div>
@@ -320,15 +312,13 @@
     </div>
   </div>
 
-  <!-- Bottom Steering Vector -->
   <div class="steer-hud">
     <div style="font-size:11px; margin-bottom:3px;">STEER VECTOR: <span id="hudSteer">0°</span></div>
     <div class="steer-track"><div id="steerMarker"></div></div>
   </div>
 
-  <!-- Bottom Status & TTS -->
   <div class="bottom-bar">
-    <span id="status">SYS: STANDBY</span>
+    <span id="status">SYS: READY</span>
     <span id="log">1. LINK HUB -> 2. DEPLOY & ARM | LB=PTT | RB=GEAR | A=CRUISE | B=HORN</span>
     <div class="tts-box">
       <input id="ttsInput" type="text" placeholder="Type voice broadcast..." style="width:180px;" />
@@ -392,10 +382,7 @@ while True:
     wait(10)
   </script>
 
-  <script type="module">
-    // Load official Pybricks v6 MicroPython compiler in-browser
-    import { compile } from "https://unpkg.com/@pybricks/mpy-cross-v6@1.0.1/build/index.js";
-
+  <script>
     const PYBRICKS_SERVICE = "c5f50001-8280-46da-89f4-6d8051e4aeef";
     const PYBRICKS_CHAR    = "c5f50002-8280-46da-89f4-6d8051e4aeef";
     const PHONE_PEER_ID    = "spike-car-phone-letter27thorn";
@@ -445,7 +432,6 @@ while True:
       } catch (e) { return ""; }
     }
 
-    // Mic Gain & Zoom Sliders
     const micGainSlider = document.getElementById("micGainSlider");
     micGainSlider.oninput = () => {
       const pct = Number(micGainSlider.value);
@@ -460,7 +446,6 @@ while True:
       document.getElementById("mjpegStream").style.transform = `scale(${z})`;
     };
 
-    // Camera Feed, NVG & Snapshot
     document.getElementById("loadStreamBtn").onclick = () => {
       const url = document.getElementById("camUrl").value.trim();
       if (!url) return;
@@ -492,7 +477,6 @@ while True:
       log("OPTICAL SNAPSHOT SAVED");
     };
 
-    // Gears & Cruise
     function cycleGear() {
       gearIdx = (gearIdx + 1) % GEARS.length;
       document.getElementById("gearBtn").textContent = `GEAR: ${GEARS[gearIdx].name}`;
@@ -534,8 +518,11 @@ while True:
     document.getElementById("ttsSendBtn").onclick = sendTTS;
     document.getElementById("ttsInput").onkeydown = (e) => { if (e.key === "Enter") sendTTS(); };
 
-    // PeerJS Audio + Telemetry Data Link
     document.getElementById("rtcBtn").onclick = async () => {
+      if (typeof Peer === "undefined") {
+        log("ERR: PeerJS library failed to load (check network/unpkg)");
+        return;
+      }
       const btn = document.getElementById("rtcBtn");
       try {
         btn.textContent = "LINKING...";
@@ -618,13 +605,11 @@ while True:
       else document.exitFullscreen();
     };
 
-    // Pybricks BLE Helpers
     async function writePybricks(bytes) {
       if (!pbChar) return;
       await pbChar.writeValueWithResponse(new Uint8Array(bytes));
     }
 
-    // Update Center Attitude Indicator & Right-Side Altitude Battery Tape
     function handleHubTelemetryLine(line) {
       if (!line.startsWith("T:")) return;
       const parts = line.slice(2).split(",");
@@ -633,18 +618,15 @@ while True:
         const roll = parseFloat(parts[1]) || 0;
         const volts = (parseFloat(parts[2]) / 1000);
 
-        // Center ADI Pitch Ladder + Top Roll Pointer
         document.getElementById("hudTilt").textContent = `PITCH ${Math.round(pitch)}° | ROLL ${Math.round(roll)}°`;
         document.getElementById("pitchLadder").style.transform =
           `rotate(${-roll}deg) translateY(${pitch * 2.6}px)`;
         document.getElementById("bankPointer").style.transform =
           `translateX(-50%) rotate(${Math.max(-45, Math.min(45, roll))}deg)`;
 
-        // Right-Side Altitude-Style Battery Ladder (6.0V = 0% bottom, 8.4V = 100% top)
         const pct = Math.max(0, Math.min(100, Math.round(((volts - 6.0) / (8.4 - 6.0)) * 100)));
         const callout = document.getElementById("battCallout");
         callout.textContent = `${pct}% (${volts.toFixed(1)}V)`;
-        // Position sliding pointer from 92% (bottom/empty) to 8% (top/full)
         callout.style.top = `${92 - (pct * 0.84)}%`;
 
         if (pct <= 20) {
@@ -660,7 +642,6 @@ while True:
       }
     }
 
-    // 1. Connect to SPIKE Prime Hub over Web Bluetooth
     document.getElementById("connectBtn").onclick = async () => {
       try {
         const device = await navigator.bluetooth.requestDevice({
@@ -670,7 +651,6 @@ while True:
         const service = await server.getPrimaryService(PYBRICKS_SERVICE);
         pbChar = await service.getCharacteristic(PYBRICKS_CHAR);
 
-        // Read Pybricks Capabilities characteristic (c5f50003) if present to get max chunk size
         try {
           const capChar = await service.getCharacteristic("c5f50003-8280-46da-89f4-6d8051e4aeef");
           const capVal = await capChar.readValue();
@@ -692,13 +672,26 @@ while True:
 
         document.getElementById("status").textContent = "SYS: HUB LINKED";
         document.getElementById("connectBtn").classList.add("active");
-        log("HUB LINKED — CLICK '2. DEPLOY & ARM' TO UPLOAD PYTHON & START");
+        log("HUB LINKED — CLICK '2. DEPLOY & ARM' (OR 'START SAVED')");
       } catch (e) {
         document.getElementById("status").textContent = "ERR: " + e.message;
       }
     };
 
-    // 2. Compile Baked-In .py to .mpy Bytecode, Upload Over BLE, and Run!
+    // Fallback: Start program already saved on hub if compiler CDN is blocked
+    document.getElementById("startOnlyBtn").onclick = async () => {
+      if (!pbChar) { log("CLICK '1. LINK HUB' FIRST!"); return; }
+      try {
+        await writePybricks([0x01, 0x00]);
+        document.getElementById("status").textContent = "SYS: ARMED (SAVED)";
+        document.getElementById("startOnlyBtn").classList.add("active");
+        log("STARTED SAVED HUB PROGRAM");
+      } catch (e) {
+        log("START ERR: " + e.message);
+      }
+    };
+
+    // Dynamic import so compiler loading never breaks the rest of the UI
     document.getElementById("deployBtn").onclick = async () => {
       if (!pbChar) {
         log("CLICK '1. LINK HUB' FIRST!");
@@ -707,11 +700,16 @@ while True:
       const btn = document.getElementById("deployBtn");
       try {
         busy = true;
-        btn.textContent = "COMPILING...";
-        log("COMPILING PYTHON TO PYBRICKS BYTECODE...");
+        btn.textContent = "LOADING COMPILER...";
+        log("LOADING IN-BROWSER PYBRICKS COMPILER...");
 
+        const mod = await import("https://esm.sh/@pybricks/mpy-cross-v6@1.0.1");
+        const compileFn = mod.compile || (mod.default && mod.default.compile);
+        if (!compileFn) throw new Error("Compiler module missing compile()");
+
+        btn.textContent = "COMPILING...";
         const pySource = document.getElementById("spikePythonCode").textContent;
-        const compiled = await compile("main.py", pySource);
+        const compiled = await compileFn("main.py", pySource);
         if (compiled.status !== 0 || !compiled.data) {
           throw new Error("Compile failed: " + (compiled.err || "unknown"));
         }
@@ -720,16 +718,13 @@ while True:
         btn.textContent = "UPLOADING...";
         log(`FLASHING ${mpyBytes.length} BYTES TO HUB...`);
 
-        // Stop any running user program first (0x00)
         await writePybricks([0x00]);
 
-        // Command 0x04: Write User Program Meta (total size as uint32 little-endian)
         const meta = new Uint8Array(5);
         meta[0] = 0x04;
         new DataView(meta.buffer).setUint32(1, mpyBytes.length, true);
         await writePybricks(meta);
 
-        // Command 0x05: Write User Program Data in chunks (offset uint32 LE + payload)
         const payloadMax = Math.max(15, maxBleWriteSize - 5);
         for (let offset = 0; offset < mpyBytes.length; offset += payloadMax) {
           const slice = mpyBytes.slice(offset, offset + payloadMax);
@@ -740,7 +735,6 @@ while True:
           await writePybricks(packet);
         }
 
-        // Command 0x01: Start User Program slot 0
         await writePybricks([0x01, 0x00]);
 
         btn.textContent = "ARMED & LIVE";
@@ -750,7 +744,7 @@ while True:
         log("PYTHON DEPLOYED & RUNNING — FULL TELEMETRY ACTIVE");
       } catch (e) {
         btn.textContent = "2. DEPLOY & ARM";
-        log("DEPLOY ERR: " + e.message);
+        log("DEPLOY ERR: " + e.message + " (USE 'START SAVED' IF COMPILER BLOCKED)");
       } finally {
         busy = false;
       }
@@ -781,7 +775,6 @@ while True:
       busy = false;
     }
 
-    // Main 40Hz Flight Control Loop
     setInterval(async () => {
       const pads = navigator.getGamepads();
       const gp = pads[0] || pads[1] || pads[2] || pads[3];
@@ -791,18 +784,18 @@ while True:
       const btn = (i) => gp.buttons[i] ? gp.buttons[i].pressed : false;
       const justPressed = (i) => btn(i) && !prevBtns[i];
 
-      if (justPressed(3)) toggleTorch();     // Y = Spotlight
-      if (justPressed(5)) cycleGear();       // RB = Speed Gear
-      if (justPressed(1)) triggerHorn();     // B = Horn
+      if (justPressed(3)) toggleTorch();
+      if (justPressed(5)) cycleGear();
+      if (justPressed(1)) triggerHorn();
 
-      const lb = btn(4);                     // LB = Push-to-Talk
+      const lb = btn(4);
       if (lb !== !!prevBtns[4]) setControllerPTT(lb);
 
       const r2 = gp.buttons[7] ? gp.buttons[7].value : 0;
       const l2 = gp.buttons[6] ? gp.buttons[6].value : 0;
       let rawThrottle = l2 - r2;
 
-      if (justPressed(0)) {                  // A = Toggle Cruise Control
+      if (justPressed(0)) {
         toggleCruise(Math.round(rawThrottle * 100 * GEARS[gearIdx].scale));
       }
 
