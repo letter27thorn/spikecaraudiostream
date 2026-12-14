@@ -268,9 +268,10 @@
     
   </div>
 
-  <div class="viewport">
+ <div class="viewport">
     <span id="placeholder" style="color:var(--hud-dim); font-size: 16px;">[ NO OPTICAL FEED — ENTER IP & CLICK CAM ]</span>
     <img id="mjpegStream" alt="HUD Optical Feed" />
+    <canvas id="nvgCanvas" style="display:none; width:100vw; height:100vh; object-fit:contain;"></canvas>
     <audio id="remoteAudio" autoplay playsinline></audio>
   </div>
   <div id="nvgOverlay"></div>
@@ -466,16 +467,16 @@ while True:
       document.getElementById("mjpegStream").style.transform = `scale(${z})`;
     };
 
-    document.getElementById("loadStreamBtn").onclick = () => {
+   document.getElementById("loadStreamBtn").onclick = () => {
       const raw = document.getElementById("camUrl").value.trim();
       if (!raw) return;
       const img = document.getElementById("mjpegStream");
       document.getElementById("placeholder").style.display = "none";
 
-      // Reset stream src cleanly so ChromeOS reconnects immediately
+      img.crossOrigin = "anonymous";
       img.src = "";
       img.src = raw;
-      img.style.display = "block";
+      img.style.display = nvgOn ? "none" : "block";
       log("STREAMING: " + raw);
 
       const base = getBaseUrl();
@@ -487,18 +488,48 @@ while True:
     };
 
     const nvgGainSlider = document.getElementById("nvgGainSlider");
+    let nvgRafId = null;
+
+    function renderNVGFrame() {
+      if (!nvgOn) return;
+      const img = document.getElementById("mjpegStream");
+      const canvas = document.getElementById("nvgCanvas");
+      if (img && canvas && img.naturalWidth > 0) {
+        if (canvas.width !== img.naturalWidth || canvas.height !== img.naturalHeight) {
+          canvas.width = img.naturalWidth;
+          canvas.height = img.naturalHeight;
+        }
+        const ctx = canvas.getContext("2d");
+        const gain = nvgGainSlider ? Number(nvgGainSlider.value) : 240;
+        const z = Number(document.getElementById("zoomSlider").value) / 100;
+        canvas.style.transform = `scale(${z})`;
+        ctx.filter = `grayscale(100%) brightness(${gain}%) contrast(140%)`;
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      }
+      nvgRafId = requestAnimationFrame(renderNVGFrame);
+    }
+
     function applyNVGFilter() {
       const stream = document.getElementById("mjpegStream");
+      const canvas = document.getElementById("nvgCanvas");
       const overlay = document.getElementById("nvgOverlay");
       const gain = nvgGainSlider ? Number(nvgGainSlider.value) : 240;
       if (document.getElementById("nvgGainLabel")) {
         document.getElementById("nvgGainLabel").textContent = `${gain}%`;
       }
+
       if (nvgOn) {
-        stream.style.filter = `grayscale(100%) brightness(${gain}%) contrast(145%)`;
+        stream.style.display = "none";
+        canvas.style.display = "block";
         if (overlay) overlay.style.display = "block";
+        if (!nvgRafId) renderNVGFrame();
       } else {
-        stream.style.filter = "";
+        if (nvgRafId) {
+          cancelAnimationFrame(nvgRafId);
+          nvgRafId = null;
+        }
+        canvas.style.display = "none";
+        if (stream.src) stream.style.display = "block";
         if (overlay) overlay.style.display = "none";
       }
     }
