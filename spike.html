@@ -28,7 +28,8 @@
     #mjpegStream {
       width: 100vw; height: 100vh;
       object-fit: contain; display: none;
-      transition: transform 0.1s ease-out;
+      image-rendering: -webkit-optimize-contrast;
+      filter: contrast(102%);
     }
     /* High-contrast Night Vision filter + green phosphor tint overlay */
     #mjpegStream.nvg {
