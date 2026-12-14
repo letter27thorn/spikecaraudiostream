@@ -265,6 +265,7 @@
     <button id="torchBtn">LIGHT [Y/F]</button>
     <button id="snapBtn">SNAP [P]</button>
     <button id="fsBtn">FULL</button>
+    <button id="rotBtn">ROT [R]: 0°</button>
 
     <button id="nvgBtn">NVG [X/N]</button>
     <div class="hud-pill">
@@ -505,29 +506,38 @@ while True:
     let streamActive = false;
     let nvgRafId = null;
 
-    function renderVideoFrame() {
-      if (!streamActive) return;
-      const img = document.getElementById("mjpegStream");
-      const canvas = document.getElementById("nvgCanvas");
-      if (img && canvas && img.naturalWidth > 0) {
-        if (canvas.width !== img.naturalWidth || canvas.height !== img.naturalHeight) {
-          canvas.width = img.naturalWidth;
-          canvas.height = img.naturalHeight;
-        }
-        const ctx = canvas.getContext("2d");
-        const z = Number(document.getElementById("zoomSlider").value) / 100;
-        canvas.style.transform = `scale(${z})`;
+    let camRotation = 0;
 
-        if (nvgOn) {
-          const gain = nvgGainSlider ? Number(nvgGainSlider.value) : 240;
-          ctx.filter = `grayscale(100%) brightness(${gain}%) contrast(140%)`;
-        } else {
-          ctx.filter = "none";
-        }
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-      }
-      nvgRafId = requestAnimationFrame(renderVideoFrame);
+function rotateCam() {
+  camRotation = (camRotation + 90) % 360;
+  document.getElementById("rotBtn").textContent = `ROT [R]: ${camRotation}°`;
+  log(`CAM ROTATION: ${camRotation}°`);
+}
+document.getElementById("rotBtn").onclick = rotateCam;
+
+function renderVideoFrame() {
+  if (!streamActive) return;
+  const img = document.getElementById("mjpegStream");
+  const canvas = document.getElementById("nvgCanvas");
+  if (img && canvas && img.naturalWidth > 0) {
+    if (canvas.width !== img.naturalWidth || canvas.height !== img.naturalHeight) {
+      canvas.width = img.naturalWidth;
+      canvas.height = img.naturalHeight;
     }
+    const ctx = canvas.getContext("2d");
+    const z = Number(document.getElementById("zoomSlider").value) / 100;
+    canvas.style.transform = `scale(${z}) rotate(${camRotation}deg)`;
+
+    if (nvgOn) {
+      const gain = nvgGainSlider ? Number(nvgGainSlider.value) : 240;
+      ctx.filter = `grayscale(100%) brightness(${gain}%) contrast(140%)`;
+    } else {
+      ctx.filter = "none";
+    }
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+  }
+  nvgRafId = requestAnimationFrame(renderVideoFrame);
+}
 
     document.getElementById("loadStreamBtn").onclick = () => {
       const raw = document.getElementById("camUrl").value.trim();
@@ -909,6 +919,7 @@ while True:
         if (code === "KeyP") takeSnapshot();
         if (code === "KeyQ") setClaw(true);   // Q = Open Claw 90 deg
         if (code === "KeyE") setClaw(false);  // E = Close & Clamp Claw
+        if (code === "KeyR") rotateCam();
       }
     });
 
