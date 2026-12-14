@@ -33,11 +33,11 @@
     }
     /* True Starlight / White-Phosphor Gain: lifts dark shadows without crushing blacks */
     #mjpegStream.nvg {
-      filter: grayscale(100%) brightness(340%) contrast(115%) drop-shadow(0 0 0 #00ff66);
+      filter: grayscale(100%) brightness(210%) contrast(130%);
     }
     #nvgOverlay {
       position: fixed; inset: 0; pointer-events: none; z-index: 1;
-      background: rgba(0, 255, 102, 0.14);
+      background: rgba(0, 255, 102, 0.10);
       mix-blend-mode: screen;
       display: none;
     }
@@ -478,19 +478,18 @@ while True:
       const btn = document.getElementById("nvgBtn");
       const overlay = document.getElementById("nvgOverlay");
 
-      // Match the exact CSS class name (.nvg)
       stream.classList.toggle("nvg", nvgOn);
       btn.classList.toggle("active", nvgOn);
       if (overlay) overlay.classList.toggle("active", nvgOn);
 
-      // Turn on IP Webcam's real hardware night-vision frame-averaging & gain on the phone
+      // Keep phone hardware sensor at normal gain so it doesn't blow out into green fog
       const base = getBaseUrl();
       if (base) {
-        fetch(`${base}/settings/night_vision?set=${nvgOn ? "on" : "off"}`, { mode: "no-cors" }).catch(() => {});
-        fetch(`${base}/settings/night_vision_gain?set=${nvgOn ? 8 : 1}`, { mode: "no-cors" }).catch(() => {});
-        fetch(`${base}/settings/exposure?set=${nvgOn ? 12 : 0}`, { mode: "no-cors" }).catch(() => {});
+        fetch(`${base}/settings/night_vision?set=off`, { mode: "no-cors" }).catch(() => {});
+        fetch(`${base}/settings/night_vision_gain?set=1`, { mode: "no-cors" }).catch(() => {});
+        fetch(`${base}/settings/exposure?set=0`, { mode: "no-cors" }).catch(() => {});
       }
-      log(nvgOn ? "NVG GAIN + SENSOR BOOST ON" : "NVG OFF");
+      log(nvgOn ? "NVG ON" : "NVG OFF");
     }
     document.getElementById("nvgBtn").onclick = toggleNVG;
 
