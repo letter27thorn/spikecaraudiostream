@@ -33,13 +33,12 @@
     #mjpegStream.nvg {
       filter: grayscale(100%) brightness(155%) contrast(125%) sepia(100%) hue-rotate(85deg) saturate(260%);
     }
-  #nvgOverlay {
+#nvgOverlay {
       position: fixed; inset: 0; pointer-events: none; z-index: 1;
-      background: radial-gradient(circle, rgba(40, 255, 110, 0.28) 0%, rgba(0, 140, 50, 0.35) 100%);
-      mix-blend-mode: screen;
+      background: #00ff55;
+      mix-blend-mode: multiply;
       display: none;
     }
-    #nvgOverlay.active { display: block; }
 
     .scanlines {
       position: fixed; inset: 0; pointer-events: none; z-index: 2;
@@ -256,10 +255,17 @@
     <button id="gearBtn" class="warn">GEAR [RB/G]: CRUISE</button>
     <button id="cruiseBtn">CRUISE [A/C]: OFF</button>
     <button id="hornBtn">HORN [B/H]</button>
-    <button id="nvgBtn">NVG [X/N]</button>
     <button id="torchBtn">LIGHT [Y/F]</button>
     <button id="snapBtn">SNAP [P]</button>
     <button id="fsBtn">FULL</button>
+
+    <button id="nvgBtn">NVG [X/N]</button>
+    <div class="hud-pill">
+      <span>GAIN</span>
+      <input id="nvgGainSlider" type="range" min="100" max="450" value="240" />
+      <span id="nvgGainLabel">240%</span>
+    </div>
+    
   </div>
 
   <div class="viewport">
@@ -480,21 +486,31 @@ while True:
       }
     };
 
-    function toggleNVG() {
-      nvgOn = !nvgOn;
+    const nvgGainSlider = document.getElementById("nvgGainSlider");
+    function applyNVGFilter() {
       const stream = document.getElementById("mjpegStream");
-      const btn = document.getElementById("nvgBtn");
       const overlay = document.getElementById("nvgOverlay");
-
+      const gain = nvgGainSlider ? Number(nvgGainSlider.value) : 240;
+      if (document.getElementById("nvgGainLabel")) {
+        document.getElementById("nvgGainLabel").textContent = `${gain}%`;
+      }
       if (nvgOn) {
-        stream.style.filter = "grayscale(100%) brightness(165%) contrast(125%)";
+        stream.style.filter = `grayscale(100%) brightness(${gain}%) contrast(145%)`;
         if (overlay) overlay.style.display = "block";
       } else {
         stream.style.filter = "";
         if (overlay) overlay.style.display = "none";
       }
+    }
 
-      btn.classList.toggle("active", nvgOn);
+    if (nvgGainSlider) {
+      nvgGainSlider.oninput = applyNVGFilter;
+    }
+
+    function toggleNVG() {
+      nvgOn = !nvgOn;
+      applyNVGFilter();
+      document.getElementById("nvgBtn").classList.toggle("active", nvgOn);
       log(nvgOn ? "NVG ON" : "NVG OFF");
     }
     document.getElementById("nvgBtn").onclick = toggleNVG;
