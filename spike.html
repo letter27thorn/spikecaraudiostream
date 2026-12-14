@@ -450,6 +450,7 @@ while True:
     let pbChar = null;
     let maxBleWriteSize = 20;
     let busy = false;
+    let bleWriting = false;
     let lastSent = "";
     let torchOn = false;
     let nvgOn = false;
@@ -747,12 +748,23 @@ while True:
       else document.exitFullscreen();
     };
 
-    async function writePybricks(bytes) {
+    async function writePybricks(bytes, waitForTurn = false) {
       if (!pbChar) return;
-      if (pbChar.properties.writeWithoutResponse) {
-        await pbChar.writeValueWithoutResponse(new Uint8Array(bytes));
-      } else {
-        await pbChar.writeValueWithResponse(new Uint8Array(bytes));
+      if (bleWriting) {
+        if (!waitForTurn) return;
+        while (bleWriting) {
+          await new Promise(r => setTimeout(r, 5));
+        }
+      }
+      bleWriting = true;
+      try {
+        if (pbChar.properties.writeWithoutResponse) {
+          await pbChar.writeValueWithoutResponse(new Uint8Array(bytes));
+        } else {
+          await pbChar.writeValueWithResponse(new Uint8Array(bytes));
+        }
+      } finally {
+        bleWriting = false;
       }
     }
 
@@ -827,7 +839,7 @@ while True:
     document.getElementById("startOnlyBtn").onclick = async () => {
       if (!pbChar) { log("CLICK '1. LINK HUB' FIRST!"); return; }
       try {
-        await writePybricks([0x01, 0x00]);
+        await writePybricks([0x01, 0x00], true);
         document.getElementById("status").textContent = "SYS: ARMED & ACTIVE";
         document.getElementById("startOnlyBtn").classList.remove("warn");
         document.getElementById("startOnlyBtn").classList.add("active");
@@ -926,11 +938,11 @@ while True:
       document.getElementById("hudSteer").textContent = `${angle}°`;
       document.getElementById("steerMarker").style.left = `${50 + (angle / 90) * 48}%`;
 
-      if (!pbChar || busy) return;
+      if (!pbChar || busy || bleWriting) return;
       try {
         const text = `${power},${angle},${clawState}\n`;
         const encoded = new TextEncoder().encode(text);
-        await writePybricks([0x06, ...encoded]);
+        await writePybricks([0x06, ...encoded], false);
       } catch (_) {}
     }
 
