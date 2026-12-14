@@ -825,6 +825,9 @@ while True:
       } catch (_) {}
     }
     // Main 40Hz Combined Controller + Keyboard Flight Loop
+    let lastSendTime = 0;
+
+    // Main 30ms Combined Controller + Keyboard Flight Loop with 100ms Heartbeat
     setInterval(async () => {
       const pads = navigator.getGamepads();
       const gp = pads[0] || pads[1] || pads[2] || pads[3];
@@ -866,10 +869,10 @@ while True:
         for (let i = 0; i < gp.buttons.length; i++) prevBtns[i] = btn(i);
       }
 
-      // Keyboard Drive Inputs (WASD / Arrow Keys + Q/E Pan)
+      // Keyboard Drive Inputs
       let keyThrottle = 0;
-      if (keysDown["KeyW"] || keysDown["ArrowUp"]) keyThrottle -= 1;    // Forward = negative power
-      if (keysDown["KeyS"] || keysDown["ArrowDown"]) keyThrottle += 1;  // Reverse = positive power
+      if (keysDown["KeyW"] || keysDown["ArrowUp"]) keyThrottle -= 1;
+      if (keysDown["KeyS"] || keysDown["ArrowDown"]) keyThrottle += 1;
 
       let keySteer = 0;
       if (keysDown["KeyA"] || keysDown["ArrowLeft"]) keySteer -= 1;
@@ -879,7 +882,6 @@ while True:
       if (keysDown["KeyQ"]) keyPan -= 1;
       if (keysDown["KeyE"]) keyPan += 1;
 
-      // Combine controller and keyboard inputs
       const rawThrottle = keyThrottle !== 0 ? keyThrottle : gpThrottle;
       const rawSteer = keySteer !== 0 ? keySteer : gpSteer;
       const rawPan = keyPan !== 0 ? keyPan : gpPan;
@@ -889,7 +891,7 @@ while True:
       let power = 0;
       if (cruiseActive) {
         if (Math.abs(rawThrottle) > 0.15) {
-          toggleCruise(0); // Touching W/S or triggers cancels cruise
+          toggleCruise(0);
           power = lastRawThrottlePower;
         } else {
           power = cruisePower;
@@ -901,12 +903,16 @@ while True:
       const angle = Math.round(rawSteer * 90);
       const pan = Math.round(rawPan * 90);
 
+      const now = performance.now();
       const key = `${power},${angle},${pan}`;
-      if (key === lastSent) return;
+      // Send immediately on any change, OR repeat at 100ms heartbeat so fast centering never drops
+      if (key === lastSent && (now - lastSendTime) < 100) return;
+
       lastSent = key;
+      lastSendTime = now;
 
       await sendDrive(power, angle, pan);
-    }, 25);
+    }, 30);
   </script>
 </body>
 </html>
