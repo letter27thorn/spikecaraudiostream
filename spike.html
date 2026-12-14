@@ -19,8 +19,6 @@
       overflow: hidden; user-select: none;
     }
 
-    
-
     .viewport {
       position: fixed; inset: 0; width: 100vw; height: 100vh;
       display: flex; align-items: center; justify-content: center;
@@ -40,11 +38,8 @@
       image-rendering: -webkit-optimize-contrast;
       image-rendering: crisp-edges;
     }
-    /* Balanced P43 Green Phosphor Night Vision (lifts shadows without whiteout) */
-    #mjpegStream.nvg {
-      filter: grayscale(100%) brightness(155%) contrast(125%) sepia(100%) hue-rotate(85deg) saturate(260%);
-    }
-#nvgOverlay {
+
+    #nvgOverlay {
       position: fixed; inset: 0; pointer-events: none; z-index: 1;
       background: #00ff55;
       mix-blend-mode: multiply;
@@ -265,6 +260,7 @@
 
     <button id="gearBtn" class="warn">GEAR [RB/G]: CRUISE</button>
     <button id="cruiseBtn">CRUISE [A/C]: OFF</button>
+    <button id="clawBtn" class="warn">CLAW [Q/E]: CLAMPED</button>
     <button id="hornBtn">HORN [B/H]</button>
     <button id="torchBtn">LIGHT [Y/F]</button>
     <button id="snapBtn">SNAP [P]</button>
@@ -276,10 +272,9 @@
       <input id="nvgGainSlider" type="range" min="100" max="450" value="240" />
       <span id="nvgGainLabel">240%</span>
     </div>
-    
   </div>
 
- <div class="viewport">
+  <div class="viewport">
     <span id="placeholder" style="color:var(--hud-dim); font-size: 16px;">[ NO OPTICAL FEED — ENTER IP & CLICK CAM ]</span>
     <img id="mjpegStream" alt="HUD Optical Feed" />
     <canvas id="nvgCanvas" style="display:none; width:100vw; height:100vh; object-fit:contain;"></canvas>
@@ -317,8 +312,8 @@
     <div>G-LOAD</div>
     <div class="tape-val" id="hudGForce">1.0 G</div>
 
-    <div>TURRET PAN</div>
-    <div class="tape-val" id="hudPan">0°</div>
+    <div>CLAW STATUS</div>
+    <div class="tape-val" id="hudClaw">CLAMPED</div>
   </div>
 
   <!-- Right Tactical Tape: Fighter Altitude-Style Hub Battery Meter -->
@@ -347,7 +342,7 @@
 
   <div class="bottom-bar">
     <span id="status">SYS: READY</span>
-    <span id="log">WASD/ARROWS=DRIVE | Q/E=PAN | SPC=PTT | G=GEAR | C=CRUISE | H=HORN | N=NVG | F=LIGHT</span>
+    <span id="log">WASD/ARROWS=DRIVE | Q=OPEN CLAW | E=CLAMP CLAW | SPC=PTT | G=GEAR | C=CRUISE | H=HORN | N=NVG | F=LIGHT</span>
     <div class="tts-box">
       <input id="ttsInput" type="text" placeholder="Type voice broadcast..." style="width:180px;" />
       <button id="ttsSendBtn">SAY</button>
@@ -360,7 +355,7 @@
   <script id="spikePythonCode" type="text/python">
 from pybricks.hubs import PrimeHub
 from pybricks.pupdevices import Motor
-from pybricks.parameters import Port
+from pybricks.parameters import Port, Direction, Stop
 from pybricks.tools import wait, StopWatch
 import uselect
 import sys
@@ -369,10 +364,24 @@ hub = PrimeHub()
 drive_motor = Motor(Port.A)
 steer_motor = Motor(Port.B)
 
-try:
-    pan_motor = Motor(Port.C)
-except Exception:
-    pan_motor = None
+# Port C: Large Angular Motor for Claw (Clockwise = Close)
+claw_motor = Motor(Port.C, Direction.CLOCKWISE)
+
+# Raise speed, acceleration, and torque limits to maximum
+claw_motor.control.limits(speed=1000, acceleration=4000, torque=1000)
+
+# --- Startup Claw Calibration ---
+# 1. Close clockwise at max power/torque until physically stalled
+claw_motor.run_until_stalled(500, then=Stop.HOLD, duty_limit=100)
+claw_motor.reset_angle(0)  # 0 deg = fully closed hard stop
+
+# 2. Open 90 degrees counter-clockwise (-90)
+claw_motor.run_target(600, -90, then=Stop.HOLD)
+wait(250)
+
+# 3. Close back to 0 degrees and clamp hard
+claw_motor.run_target(600, 0, then=Stop.HOLD)
+claw_closed = True
 
 keyboard = uselect.poll()
 keyboard.register(sys.stdin, uselect.POLLIN)
@@ -390,16 +399,28 @@ while True:
                 try:
                     power = int(parts[0])
                     angle = int(parts[1])
-                    pan = int(parts[2]) if len(parts) >= 3 else 0
+                    # 3rd value: 0 = Closed (force shut), 1 = Open (-90 deg)
+                    claw_cmd = int(parts[2]) if len(parts) >= 3 else 0
 
                     drive_motor.dc(power)
                     steer_motor.track_target(angle)
-                    if pan_motor:
-                        pan_motor.track_target(pan)
+
+                    if claw_cmd == 1:
+                        if claw_closed:
+                            claw_motor.track_target(-90)
+                            claw_closed = False
+                    else:
+                        if not claw_closed:
+                            claw_motor.track_target(10)
+                            claw_closed = True
                 except ValueError:
                     pass
         else:
             buf += ch
+
+    # Continuously apply maximum clamping torque whenever claw is closed
+    if claw_closed:
+        claw_motor.dc(100)
 
     if telem_timer.time() >= 120:
         telem_timer.reset()
@@ -424,6 +445,7 @@ while True:
     let gearIdx = 1;
     let cruiseActive = false;
     let cruisePower = 0;
+    let clawOpen = false; // false = closed/clamped (0), true = open 90 deg (1)
 
     let pbChar = null;
     let maxBleWriteSize = 20;
@@ -475,10 +497,10 @@ while True:
     zoomSlider.oninput = () => {
       const z = Number(zoomSlider.value) / 100;
       document.getElementById("zoomLabel").textContent = `${z.toFixed(1)}x`;
-      document.getElementById("mjpegStream").style.transform = `scale(${z})`;
+      document.getElementById("nvgCanvas").style.transform = `scale(${z})`;
     };
 
-   const nvgGainSlider = document.getElementById("nvgGainSlider");
+    const nvgGainSlider = document.getElementById("nvgGainSlider");
     let streamActive = false;
     let nvgRafId = null;
 
@@ -555,7 +577,28 @@ while True:
       log(nvgOn ? "NVG ON" : "NVG OFF");
     }
     document.getElementById("nvgBtn").onclick = toggleNVG;
-    
+
+    function setClaw(open) {
+      clawOpen = open;
+      const btn = document.getElementById("clawBtn");
+      const readout = document.getElementById("hudClaw");
+      if (clawOpen) {
+        btn.textContent = "CLAW [Q/E]: OPEN 90°";
+        btn.classList.remove("warn");
+        btn.classList.add("active");
+        readout.textContent = "OPEN 90°";
+        log("CLAW: OPEN (90° MAX HOLD)");
+      } else {
+        btn.textContent = "CLAW [Q/E]: CLAMPED";
+        btn.classList.remove("active");
+        btn.classList.add("warn");
+        readout.textContent = "CLAMPED";
+        log("CLAW: CLOSED (MAX TORQUE CLAMP)");
+      }
+      rumble(0.4, 0.8, 100);
+    }
+    document.getElementById("clawBtn").onclick = () => setClaw(!clawOpen);
+
     function takeSnapshot() {
       const base = getBaseUrl();
       if (!base) {
@@ -585,7 +628,6 @@ while True:
     function toggleCruise(currentPower = 0) {
       cruiseActive = !cruiseActive;
       if (cruiseActive) {
-        // Negative power is forward on this drivetrain
         cruisePower = currentPower !== 0 ? currentPower : -Math.round(50 * GEARS[gearIdx].scale);
         rumble(0.6, 0.2, 140);
       }
@@ -789,7 +831,7 @@ while True:
         document.getElementById("status").textContent = "SYS: ARMED & ACTIVE";
         document.getElementById("startOnlyBtn").classList.remove("warn");
         document.getElementById("startOnlyBtn").classList.add("active");
-        log("HUB ARMED — READY FOR FLIGHT");
+        log("HUB ARMED — CLAW CALIBRATING");
       } catch (e) {
         log("START ERR: " + e.message);
       }
@@ -838,7 +880,6 @@ while True:
 
     // --- Keyboard Driving & Hotkeys ---
     window.addEventListener("keydown", (e) => {
-      // Ignore hotkeys while typing in URL or TTS input boxes
       if (document.activeElement && document.activeElement.tagName === "INPUT") return;
 
       const code = e.code;
@@ -855,6 +896,8 @@ while True:
         if (code === "KeyN") toggleNVG();
         if (code === "KeyF") toggleTorch();
         if (code === "KeyP") takeSnapshot();
+        if (code === "KeyQ") setClaw(true);   // Q = Open Claw 90 deg
+        if (code === "KeyE") setClaw(false);  // E = Close & Clamp Claw
       }
     });
 
@@ -873,26 +916,24 @@ while True:
       updatePTTState();
     });
 
-    let lastReverseState = false;
     let lastRawThrottlePower = 0;
 
-    async function sendDrive(power, angle, pan) {
+    async function sendDrive(power, angle, clawState) {
       const displaySpeed = -power;
       document.getElementById("hudPower").textContent = `${displaySpeed}%`;
       document.getElementById("powerBar").style.width = `${Math.abs(displaySpeed)}%`;
       document.getElementById("powerBar").style.background = displaySpeed < 0 ? "var(--warn)" : "var(--hud)";
       document.getElementById("hudSteer").textContent = `${angle}°`;
-      document.getElementById("hudPan").textContent = `${pan}°`;
       document.getElementById("steerMarker").style.left = `${50 + (angle / 90) * 48}%`;
 
       if (!pbChar || busy) return;
       try {
-        const text = `${power},${angle},${pan}\n`;
+        const text = `${power},${angle},${clawState}\n`;
         const encoded = new TextEncoder().encode(text);
         await writePybricks([0x06, ...encoded]);
       } catch (_) {}
     }
-    // Main 40Hz Combined Controller + Keyboard Flight Loop
+
     let lastSendTime = 0;
 
     // Main 30ms Combined Controller + Keyboard Flight Loop with 100ms Heartbeat
@@ -903,7 +944,6 @@ while True:
 
       let gpThrottle = 0;
       let gpSteer = 0;
-      let gpPan = 0;
 
       if (gp) {
         const btn = (i) => gp.buttons[i] ? gp.buttons[i].pressed : false;
@@ -913,6 +953,8 @@ while True:
         if (justPressed(5)) cycleGear();       // RB = Gear
         if (justPressed(1)) triggerHorn();     // B = Horn
         if (justPressed(2)) toggleNVG();       // X = Night Vision (NVG)
+        if (justPressed(12)) setClaw(true);    // D-Pad Up = Open Claw
+        if (justPressed(13)) setClaw(false);   // D-Pad Down = Clamp Claw
 
         const lb = btn(4);                     // LB = Push-to-Talk
         if (lb !== gpPTTActive) {
@@ -931,9 +973,6 @@ while True:
         let stickX = gp.axes[0] || 0;
         gpSteer = Math.abs(stickX) < 0.08 ? 0 : stickX;
 
-        let panX = gp.axes[2] || 0;
-        gpPan = Math.abs(panX) < 0.10 ? 0 : panX;
-
         for (let i = 0; i < gp.buttons.length; i++) prevBtns[i] = btn(i);
       }
 
@@ -946,13 +985,8 @@ while True:
       if (keysDown["KeyA"] || keysDown["ArrowLeft"]) keySteer -= 1;
       if (keysDown["KeyD"] || keysDown["ArrowRight"]) keySteer += 1;
 
-      let keyPan = 0;
-      if (keysDown["KeyQ"]) keyPan -= 1;
-      if (keysDown["KeyE"]) keyPan += 1;
-
       const rawThrottle = keyThrottle !== 0 ? keyThrottle : gpThrottle;
       const rawSteer = keySteer !== 0 ? keySteer : gpSteer;
-      const rawPan = keyPan !== 0 ? keyPan : gpPan;
 
       lastRawThrottlePower = Math.round(rawThrottle * 100 * GEARS[gearIdx].scale);
 
@@ -969,17 +1003,16 @@ while True:
       }
 
       const angle = Math.round(rawSteer * 90);
-      const pan = Math.round(rawPan * 90);
+      const clawState = clawOpen ? 1 : 0;
 
       const now = performance.now();
-      const key = `${power},${angle},${pan}`;
-      // Send immediately on any change, OR repeat at 100ms heartbeat so fast centering never drops
+      const key = `${power},${angle},${clawState}`;
       if (key === lastSent && (now - lastSendTime) < 100) return;
 
       lastSent = key;
       lastSendTime = now;
 
-      await sendDrive(power, angle, pan);
+      await sendDrive(power, angle, clawState);
     }, 30);
   </script>
 </body>
