@@ -480,23 +480,20 @@ while True:
     document.getElementById("nvgBtn").onclick = toggleNVG;
 
     function takeSnapshot() {
-      const img = document.getElementById("mjpegStream");
-      if (!img.src) return;
-      try {
-        const canvas = document.getElementById("snapCanvas");
-        canvas.width = img.naturalWidth || 1280;
-        canvas.height = img.naturalHeight || 720;
-        const ctx = canvas.getContext("2d");
-        if (nvgOn) ctx.filter = "grayscale(100%) contrast(185%) brightness(145%)";
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        const a = document.createElement("a");
-        a.download = `spike_hud_${Date.now()}.png`;
-        a.href = canvas.toDataURL("image/png");
-        a.click();
-        log("OPTICAL SNAPSHOT SAVED");
-      } catch (e) {
-        log("SNAP BLOCKED BY CROSS-ORIGIN CAMERA STREAM");
+      const base = getBaseUrl();
+      if (!base) {
+        log("ENTER VALID CAMERA URL FIRST");
+        return;
       }
+      const photoUrl = `${base}/photo.jpg?t=${Date.now()}`;
+      const a = document.createElement("a");
+      a.href = photoUrl;
+      a.target = "_blank";
+      a.download = `spike_hud_${Date.now()}.jpg`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      log("FULL-RES PHOTO CAPTURED FROM CAM IP");
     }
     document.getElementById("snapBtn").onclick = takeSnapshot;
 
@@ -810,12 +807,6 @@ while True:
       document.getElementById("hudSteer").textContent = `${angle}°`;
       document.getElementById("hudPan").textContent = `${pan}°`;
       document.getElementById("steerMarker").style.left = `${50 + (angle / 90) * 48}%`;
-
-      const isReversing = power > 10;
-      if (isReversing !== lastReverseState) {
-        lastReverseState = isReversing;
-        sendPhoneCmd({ type: "reverse", active: isReversing });
-      }
 
       if (!pbChar || busy) return;
       try {
