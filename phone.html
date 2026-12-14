@@ -1,104 +1,839 @@
 <!DOCTYPE html>
 <html>
 <head>
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Car Phone Auto-WebRTC</title>
+  <title>FPV STRIKE HUD -> SPIKE Prime</title>
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <style>
-    body { background: #111; color: #eee; font-family: system-ui, sans-serif; padding: 18px; text-align: center; }
-    button { width: 100%; font-size: 18px; padding: 16px; margin: 10px 0; border-radius: 10px; border: none; background: #2ecc71; color: #000; font-weight: bold; }
-    #status { color: #f1c40f; margin: 12px 0; font-size: 15px; font-weight: bold; }
-    .meter-wrap { width: 100%; height: 22px; background: #222; border-radius: 11px; overflow: hidden; margin: 12px 0; border: 1px solid #444; }
-    #meterBar { width: 0%; height: 100%; background: #2ecc71; transition: width 0.05s; }
+    :root {
+      --hud: #00ff66;
+      --hud-dim: rgba(0, 255, 102, 0.25);
+      --hud-bg: rgba(0, 18, 8, 0.72);
+      --warn: #ffaa00;
+      --alert: #ff3333;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%;
+      background: #000; color: var(--hud);
+      font-family: 'Courier New', Courier, monospace;
+      overflow: hidden; user-select: none;
+    }
+
+    /* Video Viewport + Optics */
+    .viewport {
+      position: fixed; inset: 0; width: 100vw; height: 100vh;
+      display: flex; align-items: center; justify-content: center;
+      background: radial-gradient(circle, #06140b 0%, #000 100%);
+      overflow: hidden;
+    }
+    #mjpegStream {
+      width: 100vw; height: 100vh;
+      object-fit: contain; display: none;
+      transition: transform 0.1s ease-out, filter 0.2s;
+    }
+    #mjpegStream.nvg {
+      filter: contrast(165%) brightness(135%) sepia(100%) hue-rotate(75deg) saturate(350%);
+    }
+
+    .scanlines {
+      position: fixed; inset: 0; pointer-events: none; z-index: 2;
+      background: repeating-linear-gradient(
+        to bottom,
+        rgba(0, 255, 102, 0.03) 0px,
+        rgba(0, 255, 102, 0.03) 1px,
+        transparent 1px,
+        transparent 4px
+      );
+    }
+
+    /* Top Command Bar */
+    .top-bar {
+      position: fixed; top: 8px; left: 8px; right: 8px; z-index: 20;
+      display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 5px;
+      background: var(--hud-bg); border: 1px solid var(--hud-dim);
+      padding: 6px 8px; border-radius: 4px;
+    }
+    button {
+      font-family: inherit; font-size: 11px; padding: 5px 9px; cursor: pointer;
+      border: 1px solid var(--hud); background: rgba(0, 40, 15, 0.8);
+      color: var(--hud); font-weight: bold; text-transform: uppercase;
+      letter-spacing: 0.5px;
+    }
+    button:hover { background: var(--hud); color: #000; }
+    button.active { background: var(--hud); color: #000; box-shadow: 0 0 10px var(--hud); }
+    button.warn { border-color: var(--warn); color: var(--warn); }
+    button.warn.active { background: var(--warn); color: #000; }
+
+    #pttBadge {
+      padding: 5px 9px; border: 1px solid #555; font-size: 11px; font-weight: bold;
+      color: #888; background: rgba(0,0,0,0.6);
+    }
+    #pttBadge.talking {
+      border-color: var(--alert); background: var(--alert); color: #fff;
+      box-shadow: 0 0 12px var(--alert);
+    }
+
+    .hud-pill {
+      display: flex; align-items: center; gap: 5px;
+      border: 1px solid var(--hud-dim); padding: 3px 7px; font-size: 11px;
+      background: rgba(0, 20, 8, 0.7);
+    }
+    input[type="range"] { width: 65px; accent-color: var(--hud); cursor: pointer; }
+    input[type="text"] {
+      font-family: inherit; font-size: 11px; padding: 5px 7px;
+      border: 1px solid var(--hud-dim); background: #001106; color: var(--hud);
+    }
+
+    /* Center Attitude Indicator (ADI) & Bank Arc */
+    .hud-center {
+      position: fixed; inset: 0; pointer-events: none; z-index: 5;
+      display: flex; align-items: center; justify-content: center;
+    }
+    .adi-wrapper {
+      position: relative; width: 380px; height: 320px;
+      display: flex; align-items: center; justify-content: center;
+    }
+    .bank-arc {
+      position: absolute; top: 8px; width: 220px; height: 40px;
+      border-top: 2px solid var(--hud-dim);
+      border-radius: 50% 50% 0 0 / 100% 100% 0 0;
+      display: flex; justify-content: space-between; padding: 2px 14px;
+      font-size: 10px; color: var(--hud);
+    }
+    #bankPointer {
+      position: absolute; top: 4px; left: 50%;
+      width: 0; height: 0;
+      border-left: 6px solid transparent;
+      border-right: 6px solid transparent;
+      border-bottom: 10px solid var(--hud);
+      transform-origin: 50% 156px;
+      transform: translateX(-50%) rotate(0deg);
+      transition: transform 0.08s linear;
+    }
+    .horizon-box {
+      width: 320px; height: 220px; position: relative;
+      display: flex; align-items: center; justify-content: center;
+      overflow: hidden;
+      mask-image: linear-gradient(to bottom, transparent 0%, black 18%, black 82%, transparent 100%);
+      -webkit-mask-image: linear-gradient(to bottom, transparent 0%, black 18%, black 82%, transparent 100%);
+    }
+    #pitchLadder {
+      width: 230px; text-align: center; transition: transform 0.08s linear;
+    }
+    .pitch-line {
+      border-top: 1px dashed var(--hud);
+      margin: 26px 0; font-size: 10px; color: var(--hud);
+      display: flex; justify-content: space-between;
+    }
+    .pitch-line.neg { border-top-style: dotted; opacity: 0.85; }
+    .horizon-line {
+      border-top: 2px solid var(--hud);
+      margin: 26px 0; font-size: 11px; font-weight: bold;
+      display: flex; justify-content: space-between;
+      box-shadow: 0 0 8px var(--hud-dim);
+    }
+    .boresight {
+      position: absolute; width: 64px; height: 16px;
+      border-bottom: 2px solid var(--hud);
+      border-left: 2px solid var(--hud);
+      border-right: 2px solid var(--hud);
+    }
+    .boresight::after {
+      content: ""; position: absolute; left: 50%; top: 50%;
+      width: 5px; height: 5px; background: var(--hud);
+      transform: translate(-50%, -50%);
+    }
+    .adi-readout {
+      position: absolute; bottom: 10px; font-size: 11px;
+      background: var(--hud-bg); border: 1px solid var(--hud-dim);
+      padding: 2px 8px;
+    }
+
+    /* Left Tactical Tape: Airspeed/Throttle & G-Load */
+    .tape-left {
+      position: fixed; top: 50%; left: 16px; transform: translateY(-50%); z-index: 6;
+      background: var(--hud-bg); border: 1px solid var(--hud-dim);
+      border-left: 3px solid var(--hud);
+      padding: 10px; width: 135px; pointer-events: none; font-size: 11px;
+    }
+    .tape-val { font-size: 20px; font-weight: bold; margin: 2px 0 8px 0; }
+    .bar-bg { width: 100%; height: 6px; background: #00220d; margin-bottom: 10px; }
+    .bar-fill { height: 100%; background: var(--hud); width: 0%; transition: width 0.08s; }
+
+    /* Right Tactical Tape: Fighter Jet Altitude-Style Battery Ladder */
+    .alt-batt-tape {
+      position: fixed; top: 50%; right: 16px; transform: translateY(-50%); z-index: 6;
+      width: 145px; height: 270px; pointer-events: none;
+      background: var(--hud-bg); border: 1px solid var(--hud-dim);
+      border-right: 3px solid var(--hud);
+      display: flex; flex-direction: column; justify-content: space-between;
+      padding: 8px;
+    }
+    .alt-header { font-size: 10px; text-align: right; letter-spacing: 1px; color: var(--hud); }
+    .alt-scale-area {
+      position: relative; flex: 1; margin: 6px 0;
+      border-left: 1px solid var(--hud-dim);
+      display: flex; flex-direction: column; justify-content: space-between;
+      padding-left: 6px; font-size: 10px;
+    }
+    .alt-tick {
+      display: flex; align-items: center; gap: 4px; color: var(--hud-dim);
+    }
+    .alt-tick::before {
+      content: ""; width: 8px; height: 1px; background: var(--hud-dim);
+    }
+    .alt-tick.major { color: var(--hud); font-weight: bold; }
+    .alt-tick.major::before { width: 14px; background: var(--hud); }
+
+    /* Sliding Callout Box on the Altitude/Battery Tape */
+    #battCallout {
+      position: absolute; right: 2px; top: 50%; transform: translateY(-50%);
+      background: #001c0b; border: 2px solid var(--hud);
+      padding: 3px 6px; font-size: 13px; font-weight: bold;
+      color: var(--hud); box-shadow: 0 0 10px var(--hud-dim);
+      transition: top 0.25s ease-out, border-color 0.2s, color 0.2s;
+      white-space: nowrap;
+    }
+    #battCallout::before {
+      content: "◄"; position: absolute; left: -11px; top: 50%;
+      transform: translateY(-50%); font-size: 10px;
+    }
+    .phone-batt-footer {
+      border-top: 1px solid var(--hud-dim); padding-top: 5px;
+      display: flex; justify-content: space-between; font-size: 11px;
+    }
+
+    /* Steering Vector Arc at Bottom Center */
+    .steer-hud {
+      position: fixed; bottom: 54px; left: 50%; transform: translateX(-50%);
+      z-index: 6; width: 260px; text-align: center; pointer-events: none;
+    }
+    .steer-track {
+      width: 100%; height: 8px; border: 1px solid var(--hud-dim);
+      background: var(--hud-bg); position: relative;
+    }
+    #steerMarker {
+      position: absolute; top: -3px; left: 50%; width: 6px; height: 12px;
+      background: var(--hud); transform: translateX(-50%);
+    }
+
+    /* Bottom Status & TTS Comms Bar */
+    .bottom-bar {
+      position: fixed; bottom: 8px; left: 8px; right: 8px; z-index: 20;
+      background: var(--hud-bg); border: 1px solid var(--hud-dim);
+      padding: 6px 12px; display: flex; flex-wrap: wrap;
+      justify-content: space-between; align-items: center; gap: 8px; font-size: 12px;
+    }
+    .tts-box { display: flex; gap: 4px; align-items: center; }
   </style>
 </head>
 <body>
-  <h2>SPIKE Car Audio Receiver</h2>
-  <button id="readyBtn">1. Start Car Audio Receiver</button>
-  <div id="status">Tap button above first, then click Connect Audio on Chromebook</div>
+  <div class="scanlines"></div>
 
-  <div style="font-size:13px; color:#aaa; margin-top:14px;">Incoming Chromebook Voice Level:</div>
-  <div class="meter-wrap"><div id="meterBar"></div></div>
+  <!-- Top Controls -->
+  <div class="top-bar">
+    <button id="connectBtn">1. LINK HUB</button>
+    <button id="deployBtn" class="warn">2. DEPLOY & ARM</button>
+    <input id="camUrl" type="text" value="http://10.123.30.137:8080/video" style="width:170px;" />
+    <button id="loadStreamBtn">CAM</button>
+    <button id="rtcBtn">COMMS</button>
+    <span id="pttBadge">PTT [LB]: STBY</span>
 
-  <button id="boostBtn" style="background:#00a8e8; color:#fff; font-size:15px; padding:12px;">Audio Boost: OFF (Tap if quiet)</button>
-  <audio id="remoteAudio" autoplay playsinline></audio>
+    <div class="hud-pill">
+      <span>MIC</span>
+      <input id="micGainSlider" type="range" min="0" max="300" value="150" />
+      <span id="micVolLabel">150%</span>
+    </div>
 
-  <script>
-    const PHONE_PEER_ID = "spike-car-phone-letter27thorn";
+    <div class="hud-pill">
+      <span>ZOOM</span>
+      <input id="zoomSlider" type="range" min="100" max="300" value="100" />
+      <span id="zoomLabel">1.0x</span>
+    </div>
+
+    <button id="gearBtn" class="warn">GEAR: CRUISE (75%)</button>
+    <button id="cruiseBtn">CRUISE [A]: OFF</button>
+    <button id="hornBtn">HORN [B]</button>
+    <button id="torchBtn">SPOTLIGHT [Y]</button>
+    <button id="nvgBtn">NVG</button>
+    <button id="snapBtn">SNAP</button>
+    <button id="fsBtn">FULL</button>
+  </div>
+
+  <!-- Main Video Viewport -->
+  <div class="viewport">
+    <span id="placeholder" style="color:var(--hud-dim); font-size: 16px;">[ NO OPTICAL FEED — ENTER IP & CLICK CAM ]</span>
+    <img id="mjpegStream" crossorigin="anonymous" alt="HUD Optical Feed" />
+    <audio id="remoteAudio" autoplay playsinline></audio>
+  </div>
+
+  <!-- Center Attitude Indicator (ADI) -->
+  <div class="hud-center">
+    <div class="adi-wrapper">
+      <div class="bank-arc"><span>-45</span><span>0</span><span>+45</span></div>
+      <div id="bankPointer"></div>
+      <div class="horizon-box">
+        <div id="pitchLadder">
+          <div class="pitch-line"><span>+30</span><span>+30</span></div>
+          <div class="pitch-line"><span>+20</span><span>+20</span></div>
+          <div class="pitch-line"><span>+10</span><span>+10</span></div>
+          <div class="horizon-line"><span>00 HORIZON</span><span>00</span></div>
+          <div class="pitch-line neg"><span>-10</span><span>-10</span></div>
+          <div class="pitch-line neg"><span>-20</span><span>-20</span></div>
+          <div class="pitch-line neg"><span>-30</span><span>-30</span></div>
+        </div>
+        <div class="boresight"></div>
+      </div>
+      <div class="adi-readout" id="hudTilt">PITCH 0° | ROLL 0°</div>
+    </div>
+  </div>
+
+  <!-- Left Tactical Tape: Propulsion & G-Load -->
+  <div class="tape-left">
+    <div>THRUST</div>
+    <div class="tape-val" id="hudPower">0%</div>
+    <div class="bar-bg"><div class="bar-fill" id="powerBar"></div></div>
+
+    <div>G-LOAD</div>
+    <div class="tape-val" id="hudGForce">1.0 G</div>
+
+    <div>TURRET PAN</div>
+    <div class="tape-val" id="hudPan">0°</div>
+  </div>
+
+  <!-- Right Tactical Tape: Fighter Altitude-Style Hub Battery Meter -->
+  <div class="alt-batt-tape">
+    <div class="alt-header">HUB PWR [ALT]</div>
+    <div class="alt-scale-area" id="altScale">
+      <div class="alt-tick major">8.4V 100%</div>
+      <div class="alt-tick">8.0V</div>
+      <div class="alt-tick major">7.6V 65%</div>
+      <div class="alt-tick">7.2V</div>
+      <div class="alt-tick major">6.8V 30%</div>
+      <div class="alt-tick">6.4V</div>
+      <div class="alt-tick major">6.0V LOW</div>
+      <div id="battCallout">--% (--V)</div>
+    </div>
+    <div class="phone-batt-footer">
+      <span>CAM BATT:</span>
+      <strong id="hudPhoneBatt">--%</strong>
+    </div>
+  </div>
+
+  <!-- Bottom Steering Vector -->
+  <div class="steer-hud">
+    <div style="font-size:11px; margin-bottom:3px;">STEER VECTOR: <span id="hudSteer">0°</span></div>
+    <div class="steer-track"><div id="steerMarker"></div></div>
+  </div>
+
+  <!-- Bottom Status & TTS -->
+  <div class="bottom-bar">
+    <span id="status">SYS: STANDBY</span>
+    <span id="log">1. LINK HUB -> 2. DEPLOY & ARM | LB=PTT | RB=GEAR | A=CRUISE | B=HORN</span>
+    <div class="tts-box">
+      <input id="ttsInput" type="text" placeholder="Type voice broadcast..." style="width:180px;" />
+      <button id="ttsSendBtn">SAY</button>
+    </div>
+  </div>
+
+  <canvas id="snapCanvas" style="display:none;"></canvas>
+
+  <!-- Baked-In SPIKE Prime Pybricks Script -->
+  <script id="spikePythonCode" type="text/python">
+from pybricks.hubs import PrimeHub
+from pybricks.pupdevices import Motor
+from pybricks.parameters import Port
+from pybricks.tools import wait, StopWatch
+import uselect
+import sys
+
+hub = PrimeHub()
+drive_motor = Motor(Port.A)
+steer_motor = Motor(Port.B)
+
+try:
+    pan_motor = Motor(Port.C)
+except Exception:
+    pan_motor = None
+
+keyboard = uselect.poll()
+keyboard.register(sys.stdin, uselect.POLLIN)
+
+buf = ""
+telem_timer = StopWatch()
+
+while True:
+    while keyboard.poll(0):
+        ch = sys.stdin.read(1)
+        if ch == "\n":
+            parts = buf.strip().split(",")
+            buf = ""
+            if len(parts) >= 2:
+                try:
+                    power = int(parts[0])
+                    angle = int(parts[1])
+                    pan = int(parts[2]) if len(parts) >= 3 else 0
+
+                    drive_motor.dc(power)
+                    steer_motor.track_target(angle)
+                    if pan_motor:
+                        pan_motor.track_target(pan)
+                except ValueError:
+                    pass
+        else:
+            buf += ch
+
+    if telem_timer.time() >= 120:
+        telem_timer.reset()
+        pitch, roll = hub.imu.tilt()
+        batt_mv = hub.battery.voltage()
+        print("T:{},{},{}".format(pitch, roll, batt_mv))
+
+    wait(10)
+  </script>
+
+  <script type="module">
+    // Load official Pybricks v6 MicroPython compiler in-browser
+    import { compile } from "https://unpkg.com/@pybricks/mpy-cross-v6@1.0.1/build/index.js";
+
+    const PYBRICKS_SERVICE = "c5f50001-8280-46da-89f4-6d8051e4aeef";
+    const PYBRICKS_CHAR    = "c5f50002-8280-46da-89f4-6d8051e4aeef";
+    const PHONE_PEER_ID    = "spike-car-phone-letter27thorn";
+
+    const GEARS = [
+      { name: "CRAWL (40%)", scale: 0.40 },
+      { name: "CRUISE (75%)", scale: 0.75 },
+      { name: "AFTERBURNER (100%)", scale: 1.00 }
+    ];
+
+    let gearIdx = 1;
+    let cruiseActive = false;
+    let cruisePower = 0;
+
+    let pbChar = null;
+    let maxBleWriteSize = 20;
+    let busy = false;
+    let lastSent = "";
+    let torchOn = false;
+    let nvgOn = false;
+
+    let prevBtns = {};
+    let localAudioTrack = null;
+    let micGainNode = null;
     let peer = null;
-    let incomingStreamRef = null;
-    let boostEnabled = false;
+    let dataConn = null;
+    let activeGamepad = null;
+    let rxBuffer = "";
 
-    function startLevelMeter(stream) {
-      const ctx = new (window.AudioContext || window.webkitAudioContext)();
-      const src = ctx.createMediaStreamSource(stream);
-      const analyser = ctx.createAnalyser();
-      analyser.fftSize = 256;
-      src.connect(analyser);
-      const data = new Uint8Array(analyser.frequencyBinCount);
-      setInterval(() => {
-        analyser.getByteFrequencyData(data);
-        const avg = data.reduce((a, b) => a + b, 0) / data.length;
-        document.getElementById("meterBar").style.width = Math.min(100, Math.round(avg * 2.5)) + "%";
-      }, 60);
+    function log(msg) {
+      document.getElementById("log").textContent = msg;
     }
 
-    document.getElementById("readyBtn").onclick = async () => {
-      const status = document.getElementById("status");
-      const remoteAudio = document.getElementById("remoteAudio");
+    function rumble(strong = 0.5, weak = 0.5, ms = 120) {
+      if (activeGamepad && activeGamepad.vibrationActuator) {
+        activeGamepad.vibrationActuator.playEffect("dual-rumble", {
+          startDelay: 0, duration: ms, strongMagnitude: strong, weakMagnitude: weak
+        }).catch(() => {});
+      }
+    }
 
+    function getBaseUrl() {
+      const fullUrl = document.getElementById("camUrl").value.trim();
       try {
-        status.textContent = "Starting phone mic...";
-        const stream = await navigator.mediaDevices.getUserMedia({
+        const u = new URL(fullUrl);
+        return `${u.protocol}//${u.host}`;
+      } catch (e) { return ""; }
+    }
+
+    // Mic Gain & Zoom Sliders
+    const micGainSlider = document.getElementById("micGainSlider");
+    micGainSlider.oninput = () => {
+      const pct = Number(micGainSlider.value);
+      document.getElementById("micVolLabel").textContent = `${pct}%`;
+      if (micGainNode) micGainNode.gain.value = pct / 100;
+    };
+
+    const zoomSlider = document.getElementById("zoomSlider");
+    zoomSlider.oninput = () => {
+      const z = Number(zoomSlider.value) / 100;
+      document.getElementById("zoomLabel").textContent = `${z.toFixed(1)}x`;
+      document.getElementById("mjpegStream").style.transform = `scale(${z})`;
+    };
+
+    // Camera Feed, NVG & Snapshot
+    document.getElementById("loadStreamBtn").onclick = () => {
+      const url = document.getElementById("camUrl").value.trim();
+      if (!url) return;
+      const img = document.getElementById("mjpegStream");
+      document.getElementById("placeholder").style.display = "none";
+      img.src = url;
+      img.style.display = "block";
+    };
+
+    document.getElementById("nvgBtn").onclick = () => {
+      nvgOn = !nvgOn;
+      document.getElementById("mjpegStream").classList.toggle("nvg", nvgOn);
+      document.getElementById("nvgBtn").classList.toggle("active", nvgOn);
+    };
+
+    document.getElementById("snapBtn").onclick = () => {
+      const img = document.getElementById("mjpegStream");
+      if (!img.src) return;
+      const canvas = document.getElementById("snapCanvas");
+      canvas.width = img.naturalWidth || 1280;
+      canvas.height = img.naturalHeight || 720;
+      const ctx = canvas.getContext("2d");
+      if (nvgOn) ctx.filter = "contrast(165%) brightness(135%) sepia(100%) hue-rotate(75deg) saturate(350%)";
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      const a = document.createElement("a");
+      a.download = `spike_hud_${Date.now()}.png`;
+      a.href = canvas.toDataURL("image/png");
+      a.click();
+      log("OPTICAL SNAPSHOT SAVED");
+    };
+
+    // Gears & Cruise
+    function cycleGear() {
+      gearIdx = (gearIdx + 1) % GEARS.length;
+      document.getElementById("gearBtn").textContent = `GEAR: ${GEARS[gearIdx].name}`;
+      rumble(0.3, 0.7, 90);
+      log(`THRUST MODE: ${GEARS[gearIdx].name}`);
+    }
+    document.getElementById("gearBtn").onclick = cycleGear;
+
+    function toggleCruise(currentPower = 0) {
+      cruiseActive = !cruiseActive;
+      if (cruiseActive) {
+        cruisePower = currentPower || Math.round(50 * GEARS[gearIdx].scale);
+        rumble(0.6, 0.2, 140);
+      }
+      const btn = document.getElementById("cruiseBtn");
+      btn.textContent = cruiseActive ? `CRUISE [A]: ${cruisePower}%` : "CRUISE [A]: OFF";
+      btn.classList.toggle("active", cruiseActive);
+    }
+    document.getElementById("cruiseBtn").onclick = () => toggleCruise(0);
+
+    function sendPhoneCmd(payload) {
+      if (dataConn && dataConn.open) dataConn.send(payload);
+    }
+
+    function triggerHorn() {
+      sendPhoneCmd({ type: "horn" });
+      rumble(0.8, 0.8, 160);
+    }
+    document.getElementById("hornBtn").onclick = triggerHorn;
+
+    function sendTTS() {
+      const box = document.getElementById("ttsInput");
+      const text = box.value.trim();
+      if (!text) return;
+      sendPhoneCmd({ type: "tts", text });
+      log(`TTS SENT: "${text}"`);
+      box.value = "";
+    }
+    document.getElementById("ttsSendBtn").onclick = sendTTS;
+    document.getElementById("ttsInput").onkeydown = (e) => { if (e.key === "Enter") sendTTS(); };
+
+    // PeerJS Audio + Telemetry Data Link
+    document.getElementById("rtcBtn").onclick = async () => {
+      const btn = document.getElementById("rtcBtn");
+      try {
+        btn.textContent = "LINKING...";
+        const rawStream = await navigator.mediaDevices.getUserMedia({
           audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
           video: false
         });
 
+        const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        if (audioCtx.state === "suspended") await audioCtx.resume();
+        const source = audioCtx.createMediaStreamSource(rawStream);
+        micGainNode = audioCtx.createGain();
+        micGainNode.gain.value = Number(micGainSlider.value) / 100;
+        const dest = audioCtx.createMediaStreamDestination();
+        source.connect(micGainNode);
+        micGainNode.connect(dest);
+
+        localAudioTrack = dest.stream.getAudioTracks()[0];
+        localAudioTrack.enabled = false;
+
         if (peer) peer.destroy();
-        peer = new Peer(PHONE_PEER_ID);
+        peer = new Peer();
 
         peer.on("open", () => {
-          status.textContent = "Ready! Now click 'Connect Audio' on Chromebook.";
-          document.getElementById("readyBtn").style.background = "#555";
-          document.getElementById("readyBtn").style.color = "#fff";
-          document.getElementById("readyBtn").textContent = "Receiver Active";
-        });
+          const call = peer.call(PHONE_PEER_ID, dest.stream);
+          call.on("stream", (remoteStream) => {
+            document.getElementById("remoteAudio").srcObject = remoteStream;
+            btn.textContent = "COMMS LIVE";
+            btn.classList.add("active");
+            log("TWO-WAY COMMS & TELEMETRY ONLINE");
+          });
 
-        peer.on("call", (call) => {
-          status.textContent = "Answering Chromebook...";
-          call.answer(stream);
-          call.on("stream", async (remoteStream) => {
-            incomingStreamRef = remoteStream;
-            remoteAudio.srcObject = remoteStream;
-            remoteAudio.muted = false;
-            remoteAudio.volume = 1.0;
-            try { await remoteAudio.play(); } catch (_) {}
-            startLevelMeter(remoteStream);
-            status.textContent = "Connected! Hold LB on controller to test.";
+          dataConn = peer.connect(PHONE_PEER_ID);
+          dataConn.on("data", (msg) => {
+            if (msg.type === "phone_telemetry") {
+              document.getElementById("hudPhoneBatt").textContent = `${msg.batt}%`;
+              document.getElementById("hudGForce").textContent = `${msg.gForce} G`;
+              if (Number(msg.gForce) > 2.2) rumble(1.0, 1.0, 200);
+            }
           });
         });
 
         peer.on("error", (err) => {
-          status.textContent = "Peer error: " + err.type;
+          btn.textContent = "RETRY COMMS";
+          log("COMMS ERR: " + err.type);
         });
       } catch (e) {
-        status.textContent = "Error: " + e.message;
+        btn.textContent = "COMMS";
+        log("MIC ERR: " + e.message);
       }
     };
 
-    document.getElementById("boostBtn").onclick = async () => {
-      if (!incomingStreamRef || boostEnabled) return;
-      boostEnabled = true;
-      const ctx = new (window.AudioContext || window.webkitAudioContext)();
-      if (ctx.state === "suspended") await ctx.resume();
-      const src = ctx.createMediaStreamSource(incomingStreamRef);
-      const gain = ctx.createGain();
-      gain.gain.value = 4.0;
-      src.connect(gain);
-      gain.connect(ctx.destination);
-      document.getElementById("boostBtn").textContent = "Audio Boost: 4x ON";
-      document.getElementById("boostBtn").style.background = "#f39c12";
+    function setControllerPTT(active) {
+      const badge = document.getElementById("pttBadge");
+      const remoteAudio = document.getElementById("remoteAudio");
+      if (localAudioTrack) localAudioTrack.enabled = active;
+      remoteAudio.muted = active;
+
+      if (active) {
+        badge.textContent = localAudioTrack ? "PTT [LB]: TX LIVE" : "PTT [LB]: RX MUTED";
+        badge.classList.add("talking");
+      } else {
+        badge.textContent = "PTT [LB]: STBY";
+        badge.classList.remove("talking");
+      }
+    }
+
+    async function toggleTorch() {
+      const base = getBaseUrl();
+      if (!base) return;
+      torchOn = !torchOn;
+      const endpoint = torchOn ? "/enabletorch" : "/disabletorch";
+      document.getElementById("torchBtn").classList.toggle("active", torchOn);
+      try { await fetch(base + endpoint, { mode: "no-cors" }); } catch (e) {}
+    }
+    document.getElementById("torchBtn").onclick = toggleTorch;
+
+    document.getElementById("fsBtn").onclick = () => {
+      if (!document.fullscreenElement) document.documentElement.requestFullscreen();
+      else document.exitFullscreen();
     };
+
+    // Pybricks BLE Helpers
+    async function writePybricks(bytes) {
+      if (!pbChar) return;
+      await pbChar.writeValueWithResponse(new Uint8Array(bytes));
+    }
+
+    // Update Center Attitude Indicator & Right-Side Altitude Battery Tape
+    function handleHubTelemetryLine(line) {
+      if (!line.startsWith("T:")) return;
+      const parts = line.slice(2).split(",");
+      if (parts.length >= 3) {
+        const pitch = parseFloat(parts[0]) || 0;
+        const roll = parseFloat(parts[1]) || 0;
+        const volts = (parseFloat(parts[2]) / 1000);
+
+        // Center ADI Pitch Ladder + Top Roll Pointer
+        document.getElementById("hudTilt").textContent = `PITCH ${Math.round(pitch)}° | ROLL ${Math.round(roll)}°`;
+        document.getElementById("pitchLadder").style.transform =
+          `rotate(${-roll}deg) translateY(${pitch * 2.6}px)`;
+        document.getElementById("bankPointer").style.transform =
+          `translateX(-50%) rotate(${Math.max(-45, Math.min(45, roll))}deg)`;
+
+        // Right-Side Altitude-Style Battery Ladder (6.0V = 0% bottom, 8.4V = 100% top)
+        const pct = Math.max(0, Math.min(100, Math.round(((volts - 6.0) / (8.4 - 6.0)) * 100)));
+        const callout = document.getElementById("battCallout");
+        callout.textContent = `${pct}% (${volts.toFixed(1)}V)`;
+        // Position sliding pointer from 92% (bottom/empty) to 8% (top/full)
+        callout.style.top = `${92 - (pct * 0.84)}%`;
+
+        if (pct <= 20) {
+          callout.style.borderColor = "var(--alert)";
+          callout.style.color = "var(--alert)";
+        } else if (pct <= 40) {
+          callout.style.borderColor = "var(--warn)";
+          callout.style.color = "var(--warn)";
+        } else {
+          callout.style.borderColor = "var(--hud)";
+          callout.style.color = "var(--hud)";
+        }
+      }
+    }
+
+    // 1. Connect to SPIKE Prime Hub over Web Bluetooth
+    document.getElementById("connectBtn").onclick = async () => {
+      try {
+        const device = await navigator.bluetooth.requestDevice({
+          filters: [{ services: [PYBRICKS_SERVICE] }]
+        });
+        const server = await device.gatt.connect();
+        const service = await server.getPrimaryService(PYBRICKS_SERVICE);
+        pbChar = await service.getCharacteristic(PYBRICKS_CHAR);
+
+        // Read Pybricks Capabilities characteristic (c5f50003) if present to get max chunk size
+        try {
+          const capChar = await service.getCharacteristic("c5f50003-8280-46da-89f4-6d8051e4aeef");
+          const capVal = await capChar.readValue();
+          maxBleWriteSize = capVal.getUint16(0, true);
+        } catch (_) {
+          maxBleWriteSize = 20;
+        }
+
+        await pbChar.startNotifications();
+        pbChar.addEventListener("characteristicvaluechanged", (e) => {
+          const data = new Uint8Array(e.target.value.buffer);
+          if (data[0] === 0x01) {
+            rxBuffer += new TextDecoder().decode(data.slice(1));
+            const lines = rxBuffer.split("\n");
+            rxBuffer = lines.pop();
+            lines.forEach(l => handleHubTelemetryLine(l.trim()));
+          }
+        });
+
+        document.getElementById("status").textContent = "SYS: HUB LINKED";
+        document.getElementById("connectBtn").classList.add("active");
+        log("HUB LINKED — CLICK '2. DEPLOY & ARM' TO UPLOAD PYTHON & START");
+      } catch (e) {
+        document.getElementById("status").textContent = "ERR: " + e.message;
+      }
+    };
+
+    // 2. Compile Baked-In .py to .mpy Bytecode, Upload Over BLE, and Run!
+    document.getElementById("deployBtn").onclick = async () => {
+      if (!pbChar) {
+        log("CLICK '1. LINK HUB' FIRST!");
+        return;
+      }
+      const btn = document.getElementById("deployBtn");
+      try {
+        busy = true;
+        btn.textContent = "COMPILING...";
+        log("COMPILING PYTHON TO PYBRICKS BYTECODE...");
+
+        const pySource = document.getElementById("spikePythonCode").textContent;
+        const compiled = await compile("main.py", pySource);
+        if (compiled.status !== 0 || !compiled.data) {
+          throw new Error("Compile failed: " + (compiled.err || "unknown"));
+        }
+
+        const mpyBytes = compiled.data;
+        btn.textContent = "UPLOADING...";
+        log(`FLASHING ${mpyBytes.length} BYTES TO HUB...`);
+
+        // Stop any running user program first (0x00)
+        await writePybricks([0x00]);
+
+        // Command 0x04: Write User Program Meta (total size as uint32 little-endian)
+        const meta = new Uint8Array(5);
+        meta[0] = 0x04;
+        new DataView(meta.buffer).setUint32(1, mpyBytes.length, true);
+        await writePybricks(meta);
+
+        // Command 0x05: Write User Program Data in chunks (offset uint32 LE + payload)
+        const payloadMax = Math.max(15, maxBleWriteSize - 5);
+        for (let offset = 0; offset < mpyBytes.length; offset += payloadMax) {
+          const slice = mpyBytes.slice(offset, offset + payloadMax);
+          const packet = new Uint8Array(5 + slice.length);
+          packet[0] = 0x05;
+          new DataView(packet.buffer).setUint32(1, offset, true);
+          packet.set(slice, 5);
+          await writePybricks(packet);
+        }
+
+        // Command 0x01: Start User Program slot 0
+        await writePybricks([0x01, 0x00]);
+
+        btn.textContent = "ARMED & LIVE";
+        btn.classList.remove("warn");
+        btn.classList.add("active");
+        document.getElementById("status").textContent = "SYS: ARMED & ACTIVE";
+        log("PYTHON DEPLOYED & RUNNING — FULL TELEMETRY ACTIVE");
+      } catch (e) {
+        btn.textContent = "2. DEPLOY & ARM";
+        log("DEPLOY ERR: " + e.message);
+      } finally {
+        busy = false;
+      }
+    };
+
+    let lastReverseState = false;
+    async function sendDrive(power, angle, pan) {
+      document.getElementById("hudPower").textContent = `${power}%`;
+      document.getElementById("powerBar").style.width = `${Math.abs(power)}%`;
+      document.getElementById("powerBar").style.background = power < 0 ? "var(--warn)" : "var(--hud)";
+      document.getElementById("hudSteer").textContent = `${angle}°`;
+      document.getElementById("hudPan").textContent = `${pan}°`;
+      document.getElementById("steerMarker").style.left = `${50 + (angle / 90) * 48}%`;
+
+      const isReversing = power < -10;
+      if (isReversing !== lastReverseState) {
+        lastReverseState = isReversing;
+        sendPhoneCmd({ type: "reverse", active: isReversing });
+      }
+
+      if (!pbChar || busy) return;
+      busy = true;
+      try {
+        const text = `${power},${angle},${pan}\n`;
+        const encoded = new TextEncoder().encode(text);
+        await writePybricks([0x06, ...encoded]);
+      } catch (_) {}
+      busy = false;
+    }
+
+    // Main 40Hz Flight Control Loop
+    setInterval(async () => {
+      const pads = navigator.getGamepads();
+      const gp = pads[0] || pads[1] || pads[2] || pads[3];
+      if (!gp) return;
+      activeGamepad = gp;
+
+      const btn = (i) => gp.buttons[i] ? gp.buttons[i].pressed : false;
+      const justPressed = (i) => btn(i) && !prevBtns[i];
+
+      if (justPressed(3)) toggleTorch();     // Y = Spotlight
+      if (justPressed(5)) cycleGear();       // RB = Speed Gear
+      if (justPressed(1)) triggerHorn();     // B = Horn
+
+      const lb = btn(4);                     // LB = Push-to-Talk
+      if (lb !== !!prevBtns[4]) setControllerPTT(lb);
+
+      const r2 = gp.buttons[7] ? gp.buttons[7].value : 0;
+      const l2 = gp.buttons[6] ? gp.buttons[6].value : 0;
+      let rawThrottle = l2 - r2;
+
+      if (justPressed(0)) {                  // A = Toggle Cruise Control
+        toggleCruise(Math.round(rawThrottle * 100 * GEARS[gearIdx].scale));
+      }
+
+      let power = 0;
+      if (cruiseActive) {
+        if (r2 > 0.15 || l2 > 0.15) {
+          toggleCruise(0);
+          power = Math.round(rawThrottle * 100 * GEARS[gearIdx].scale);
+        } else {
+          power = cruisePower;
+        }
+      } else {
+        power = Math.round(rawThrottle * 100 * GEARS[gearIdx].scale);
+      }
+
+      let stickX = gp.axes[0] || 0;
+      if (Math.abs(stickX) < 0.08) stickX = 0;
+      let angle = Math.round(stickX * 90);
+
+      let panX = gp.axes[2] || 0;
+      if (Math.abs(panX) < 0.10) panX = 0;
+      let pan = Math.round(panX * 90);
+
+      for (let i = 0; i < gp.buttons.length; i++) prevBtns[i] = btn(i);
+
+      const key = `${power},${angle},${pan}`;
+      if (key === lastSent) return;
+      lastSent = key;
+
+      await sendDrive(power, angle, pan);
+    }, 25);
   </script>
 </body>
 </html>
