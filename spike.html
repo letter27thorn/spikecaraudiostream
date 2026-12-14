@@ -28,11 +28,19 @@
     #mjpegStream {
       width: 100vw; height: 100vh;
       object-fit: contain; display: none;
-      transition: transform 0.1s ease-out, filter 0.2s;
+      transition: transform 0.1s ease-out;
     }
+    /* High-contrast Night Vision filter + green phosphor tint overlay */
     #mjpegStream.nvg {
-      filter: contrast(165%) brightness(135%) sepia(100%) hue-rotate(75deg) saturate(350%);
+      filter: grayscale(100%) contrast(185%) brightness(145%);
     }
+    #nvgOverlay {
+      position: fixed; inset: 0; pointer-events: none; z-index: 1;
+      background: radial-gradient(circle, rgba(0, 255, 85, 0.24) 0%, rgba(0, 60, 20, 0.55) 100%);
+      mix-blend-mode: multiply;
+      display: none;
+    }
+    #nvgOverlay.active { display: block; }
 
     .scanlines {
       position: fixed; inset: 0; pointer-events: none; z-index: 2;
@@ -52,10 +60,10 @@
       padding: 6px 8px; border-radius: 4px;
     }
     button {
-      font-family: inherit; font-size: 11px; padding: 5px 9px; cursor: pointer;
+      font-family: inherit; font-size: 11px; padding: 5px 8px; cursor: pointer;
       border: 1px solid var(--hud); background: rgba(0, 40, 15, 0.8);
       color: var(--hud); font-weight: bold; text-transform: uppercase;
-      letter-spacing: 0.5px;
+      letter-spacing: 0.4px;
     }
     button:hover { background: var(--hud); color: #000; }
     button.active { background: var(--hud); color: #000; box-shadow: 0 0 10px var(--hud); }
@@ -63,7 +71,7 @@
     button.warn.active { background: var(--warn); color: #000; }
 
     #pttBadge {
-      padding: 5px 9px; border: 1px solid #555; font-size: 11px; font-weight: bold;
+      padding: 5px 8px; border: 1px solid #555; font-size: 11px; font-weight: bold;
       color: #888; background: rgba(0,0,0,0.6);
     }
     #pttBadge.talking {
@@ -76,7 +84,7 @@
       border: 1px solid var(--hud-dim); padding: 3px 7px; font-size: 11px;
       background: rgba(0, 20, 8, 0.7);
     }
-    input[type="range"] { width: 65px; accent-color: var(--hud); cursor: pointer; }
+    input[type="range"] { width: 60px; accent-color: var(--hud); cursor: pointer; }
     input[type="text"] {
       font-family: inherit; font-size: 11px; padding: 5px 7px;
       border: 1px solid var(--hud-dim); background: #001106; color: var(--hud);
@@ -222,15 +230,16 @@
 </head>
 <body>
   <div class="scanlines"></div>
+  <div id="nvgOverlay"></div>
 
   <div class="top-bar">
     <button id="connectBtn">1. LINK HUB</button>
-    <button id="deployBtn" class="warn">2. DEPLOY & ARM</button>
-    <button id="startOnlyBtn" title="Run already-loaded program without recompiling">START SAVED</button>
-    <input id="camUrl" type="text" value="http://10.123.30.137:8080/video" style="width:165px;" />
+    <button id="startOnlyBtn" class="warn">2. ARM HUB</button>
+    <button id="deployBtn" title="Requires local ./mpy-cross.js in your GitHub repo">FLASH .PY</button>
+    <input id="camUrl" type="text" value="http://10.123.30.137:8080/video" style="width:160px;" />
     <button id="loadStreamBtn">CAM</button>
     <button id="rtcBtn">COMMS</button>
-    <span id="pttBadge">PTT [LB]: STBY</span>
+    <span id="pttBadge">PTT [LB/SPC]: STBY</span>
 
     <div class="hud-pill">
       <span>MIC</span>
@@ -244,18 +253,18 @@
       <span id="zoomLabel">1.0x</span>
     </div>
 
-    <button id="gearBtn" class="warn">GEAR: CRUISE (75%)</button>
-    <button id="cruiseBtn">CRUISE [A]: OFF</button>
-    <button id="hornBtn">HORN [B]</button>
-    <button id="torchBtn">SPOTLIGHT [Y]</button>
-    <button id="nvgBtn">NVG</button>
-    <button id="snapBtn">SNAP</button>
+    <button id="gearBtn" class="warn">GEAR [RB/G]: CRUISE</button>
+    <button id="cruiseBtn">CRUISE [A/C]: OFF</button>
+    <button id="hornBtn">HORN [B/H]</button>
+    <button id="nvgBtn">NVG [X/N]</button>
+    <button id="torchBtn">LIGHT [Y/F]</button>
+    <button id="snapBtn">SNAP [P]</button>
     <button id="fsBtn">FULL</button>
   </div>
 
   <div class="viewport">
     <span id="placeholder" style="color:var(--hud-dim); font-size: 16px;">[ NO OPTICAL FEED — ENTER IP & CLICK CAM ]</span>
-    <img id="mjpegStream" crossorigin="anonymous" alt="HUD Optical Feed" />
+    <img id="mjpegStream" alt="HUD Optical Feed" />
     <audio id="remoteAudio" autoplay playsinline></audio>
   </div>
 
@@ -319,7 +328,7 @@
 
   <div class="bottom-bar">
     <span id="status">SYS: READY</span>
-    <span id="log">1. LINK HUB -> 2. DEPLOY & ARM | LB=PTT | RB=GEAR | A=CRUISE | B=HORN</span>
+    <span id="log">WASD/ARROWS=DRIVE | Q/E=PAN | SPC=PTT | G=GEAR | C=CRUISE | H=HORN | N=NVG | F=LIGHT</span>
     <div class="tts-box">
       <input id="ttsInput" type="text" placeholder="Type voice broadcast..." style="width:180px;" />
       <button id="ttsSendBtn">SAY</button>
@@ -388,9 +397,9 @@ while True:
     const PHONE_PEER_ID    = "spike-car-phone-letter27thorn";
 
     const GEARS = [
-      { name: "CRAWL (40%)", scale: 0.40 },
-      { name: "CRUISE (75%)", scale: 0.75 },
-      { name: "AFTERBURNER (100%)", scale: 1.00 }
+      { name: "CRAWL", scale: 0.40 },
+      { name: "CRUISE", scale: 0.75 },
+      { name: "MAX", scale: 1.00 }
     ];
 
     let gearIdx = 1;
@@ -405,6 +414,10 @@ while True:
     let nvgOn = false;
 
     let prevBtns = {};
+    let keysDown = {};
+    let keyPTTActive = false;
+    let gpPTTActive = false;
+
     let localAudioTrack = null;
     let micGainNode = null;
     let peer = null;
@@ -455,44 +468,54 @@ while True:
       img.style.display = "block";
     };
 
-    document.getElementById("nvgBtn").onclick = () => {
+    // Fixed NVG Toggle (works on live cross-origin MJPEG streams without CORS blocking)
+    function toggleNVG() {
       nvgOn = !nvgOn;
       document.getElementById("mjpegStream").classList.toggle("nvg", nvgOn);
+      document.getElementById("nvgOverlay").classList.toggle("active", nvgOn);
       document.getElementById("nvgBtn").classList.toggle("active", nvgOn);
-    };
+      log(nvgOn ? "NIGHT VISION OPTICS: ENGAGED" : "NIGHT VISION OPTICS: OFF");
+    }
+    document.getElementById("nvgBtn").onclick = toggleNVG;
 
-    document.getElementById("snapBtn").onclick = () => {
+    function takeSnapshot() {
       const img = document.getElementById("mjpegStream");
       if (!img.src) return;
-      const canvas = document.getElementById("snapCanvas");
-      canvas.width = img.naturalWidth || 1280;
-      canvas.height = img.naturalHeight || 720;
-      const ctx = canvas.getContext("2d");
-      if (nvgOn) ctx.filter = "contrast(165%) brightness(135%) sepia(100%) hue-rotate(75deg) saturate(350%)";
-      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-      const a = document.createElement("a");
-      a.download = `spike_hud_${Date.now()}.png`;
-      a.href = canvas.toDataURL("image/png");
-      a.click();
-      log("OPTICAL SNAPSHOT SAVED");
-    };
+      try {
+        const canvas = document.getElementById("snapCanvas");
+        canvas.width = img.naturalWidth || 1280;
+        canvas.height = img.naturalHeight || 720;
+        const ctx = canvas.getContext("2d");
+        if (nvgOn) ctx.filter = "grayscale(100%) contrast(185%) brightness(145%)";
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const a = document.createElement("a");
+        a.download = `spike_hud_${Date.now()}.png`;
+        a.href = canvas.toDataURL("image/png");
+        a.click();
+        log("OPTICAL SNAPSHOT SAVED");
+      } catch (e) {
+        log("SNAP BLOCKED BY CROSS-ORIGIN CAMERA STREAM");
+      }
+    }
+    document.getElementById("snapBtn").onclick = takeSnapshot;
 
     function cycleGear() {
       gearIdx = (gearIdx + 1) % GEARS.length;
-      document.getElementById("gearBtn").textContent = `GEAR: ${GEARS[gearIdx].name}`;
+      document.getElementById("gearBtn").textContent = `GEAR [RB/G]: ${GEARS[gearIdx].name}`;
       rumble(0.3, 0.7, 90);
-      log(`THRUST MODE: ${GEARS[gearIdx].name}`);
+      log(`THRUST MODE: ${GEARS[gearIdx].name} (${Math.round(GEARS[gearIdx].scale * 100)}%)`);
     }
     document.getElementById("gearBtn").onclick = cycleGear;
 
     function toggleCruise(currentPower = 0) {
       cruiseActive = !cruiseActive;
       if (cruiseActive) {
-        cruisePower = currentPower || Math.round(50 * GEARS[gearIdx].scale);
+        // Negative power is forward on this drivetrain
+        cruisePower = currentPower !== 0 ? currentPower : -Math.round(50 * GEARS[gearIdx].scale);
         rumble(0.6, 0.2, 140);
       }
       const btn = document.getElementById("cruiseBtn");
-      btn.textContent = cruiseActive ? `CRUISE [A]: ${cruisePower}%` : "CRUISE [A]: OFF";
+      btn.textContent = cruiseActive ? `CRUISE [A/C]: ${-cruisePower}%` : "CRUISE [A/C]: OFF";
       btn.classList.toggle("active", cruiseActive);
     }
     document.getElementById("cruiseBtn").onclick = () => toggleCruise(0);
@@ -514,13 +537,14 @@ while True:
       sendPhoneCmd({ type: "tts", text });
       log(`TTS SENT: "${text}"`);
       box.value = "";
+      box.blur();
     }
     document.getElementById("ttsSendBtn").onclick = sendTTS;
     document.getElementById("ttsInput").onkeydown = (e) => { if (e.key === "Enter") sendTTS(); };
 
     document.getElementById("rtcBtn").onclick = async () => {
       if (typeof Peer === "undefined") {
-        log("ERR: PeerJS library failed to load (check network/unpkg)");
+        log("ERR: PeerJS library failed to load");
         return;
       }
       const btn = document.getElementById("rtcBtn");
@@ -575,17 +599,18 @@ while True:
       }
     };
 
-    function setControllerPTT(active) {
+    function updatePTTState() {
+      const active = gpPTTActive || keyPTTActive;
       const badge = document.getElementById("pttBadge");
       const remoteAudio = document.getElementById("remoteAudio");
       if (localAudioTrack) localAudioTrack.enabled = active;
       remoteAudio.muted = active;
 
       if (active) {
-        badge.textContent = localAudioTrack ? "PTT [LB]: TX LIVE" : "PTT [LB]: RX MUTED";
+        badge.textContent = localAudioTrack ? "PTT [LB/SPC]: TX LIVE" : "PTT: RX MUTED";
         badge.classList.add("talking");
       } else {
-        badge.textContent = "PTT [LB]: STBY";
+        badge.textContent = "PTT [LB/SPC]: STBY";
         badge.classList.remove("talking");
       }
     }
@@ -672,54 +697,40 @@ while True:
 
         document.getElementById("status").textContent = "SYS: HUB LINKED";
         document.getElementById("connectBtn").classList.add("active");
-        log("HUB LINKED — CLICK '2. DEPLOY & ARM' (OR 'START SAVED')");
+        log("HUB LINKED — CLICK '2. ARM HUB'");
       } catch (e) {
         document.getElementById("status").textContent = "ERR: " + e.message;
       }
     };
 
-    // Fallback: Start program already saved on hub if compiler CDN is blocked
     document.getElementById("startOnlyBtn").onclick = async () => {
       if (!pbChar) { log("CLICK '1. LINK HUB' FIRST!"); return; }
       try {
         await writePybricks([0x01, 0x00]);
-        document.getElementById("status").textContent = "SYS: ARMED (SAVED)";
+        document.getElementById("status").textContent = "SYS: ARMED & ACTIVE";
+        document.getElementById("startOnlyBtn").classList.remove("warn");
         document.getElementById("startOnlyBtn").classList.add("active");
-        log("STARTED SAVED HUB PROGRAM");
+        log("HUB ARMED — READY FOR FLIGHT");
       } catch (e) {
         log("START ERR: " + e.message);
       }
     };
 
-    // Dynamic import so compiler loading never breaks the rest of the UI
+    // Optional Self-Hosted Compiler (loads ./mpy-cross.js from your own GitHub repo if uploaded)
     document.getElementById("deployBtn").onclick = async () => {
-      if (!pbChar) {
-        log("CLICK '1. LINK HUB' FIRST!");
-        return;
-      }
+      if (!pbChar) { log("CLICK '1. LINK HUB' FIRST!"); return; }
       const btn = document.getElementById("deployBtn");
       try {
         busy = true;
-        btn.textContent = "LOADING COMPILER...";
-        log("LOADING IN-BROWSER PYBRICKS COMPILER...");
-
-        const mod = await import("https://esm.sh/@pybricks/mpy-cross-v6@1.0.1");
-        const compileFn = mod.compile || (mod.default && mod.default.compile);
-        if (!compileFn) throw new Error("Compiler module missing compile()");
-
         btn.textContent = "COMPILING...";
+        const mod = await import("./mpy-cross.js");
+        const compileFn = mod.compile || (mod.default && mod.default.compile);
         const pySource = document.getElementById("spikePythonCode").textContent;
         const compiled = await compileFn("main.py", pySource);
-        if (compiled.status !== 0 || !compiled.data) {
-          throw new Error("Compile failed: " + (compiled.err || "unknown"));
-        }
+        if (compiled.status !== 0 || !compiled.data) throw new Error(compiled.err || "Compile failed");
 
         const mpyBytes = compiled.data;
-        btn.textContent = "UPLOADING...";
-        log(`FLASHING ${mpyBytes.length} BYTES TO HUB...`);
-
         await writePybricks([0x00]);
-
         const meta = new Uint8Array(5);
         meta[0] = 0x04;
         new DataView(meta.buffer).setUint32(1, mpyBytes.length, true);
@@ -734,32 +745,70 @@ while True:
           packet.set(slice, 5);
           await writePybricks(packet);
         }
-
         await writePybricks([0x01, 0x00]);
-
-        btn.textContent = "ARMED & LIVE";
-        btn.classList.remove("warn");
+        btn.textContent = "FLASHED";
         btn.classList.add("active");
-        document.getElementById("status").textContent = "SYS: ARMED & ACTIVE";
-        log("PYTHON DEPLOYED & RUNNING — FULL TELEMETRY ACTIVE");
+        log("PYTHON FLASHED & ARMED");
       } catch (e) {
-        btn.textContent = "2. DEPLOY & ARM";
-        log("DEPLOY ERR: " + e.message + " (USE 'START SAVED' IF COMPILER BLOCKED)");
+        btn.textContent = "FLASH .PY";
+        log("LOCAL COMPILER NOT IN REPO — USE '2. ARM HUB'");
       } finally {
         busy = false;
       }
     };
 
+    // --- Keyboard Driving & Hotkeys ---
+    window.addEventListener("keydown", (e) => {
+      // Ignore hotkeys while typing in URL or TTS input boxes
+      if (document.activeElement && document.activeElement.tagName === "INPUT") return;
+
+      const code = e.code;
+      if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"].includes(code)) {
+        e.preventDefault();
+      }
+
+      if (!keysDown[code]) {
+        keysDown[code] = true;
+        if (code === "Space" || code === "KeyT") { keyPTTActive = true; updatePTTState(); }
+        if (code === "KeyG" || code === "ShiftLeft" || code === "ShiftRight") cycleGear();
+        if (code === "KeyC") toggleCruise(lastRawThrottlePower);
+        if (code === "KeyH") triggerHorn();
+        if (code === "KeyN") toggleNVG();
+        if (code === "KeyF") toggleTorch();
+        if (code === "KeyP") takeSnapshot();
+      }
+    });
+
+    window.addEventListener("keyup", (e) => {
+      const code = e.code;
+      keysDown[code] = false;
+      if (code === "Space" || code === "KeyT") {
+        keyPTTActive = false;
+        updatePTTState();
+      }
+    });
+
+    window.addEventListener("blur", () => {
+      keysDown = {};
+      keyPTTActive = false;
+      updatePTTState();
+    });
+
     let lastReverseState = false;
+    let lastRawThrottlePower = 0;
+
     async function sendDrive(power, angle, pan) {
-      document.getElementById("hudPower").textContent = `${power}%`;
-      document.getElementById("powerBar").style.width = `${Math.abs(power)}%`;
-      document.getElementById("powerBar").style.background = power < 0 ? "var(--warn)" : "var(--hud)";
+      // Display positive % for forward driving on HUD even though motor polarity is inverted
+      const displaySpeed = -power;
+      document.getElementById("hudPower").textContent = `${displaySpeed}%`;
+      document.getElementById("powerBar").style.width = `${Math.abs(displaySpeed)}%`;
+      document.getElementById("powerBar").style.background = displaySpeed < 0 ? "var(--warn)" : "var(--hud)";
       document.getElementById("hudSteer").textContent = `${angle}°`;
       document.getElementById("hudPan").textContent = `${pan}°`;
       document.getElementById("steerMarker").style.left = `${50 + (angle / 90) * 48}%`;
 
-      const isReversing = power < -10;
+      // FIXED: Positive power (> 10) is physical REVERSE on your motor setup!
+      const isReversing = power > 10;
       if (isReversing !== lastReverseState) {
         lastReverseState = isReversing;
         sendPhoneCmd({ type: "reverse", active: isReversing });
@@ -775,51 +824,82 @@ while True:
       busy = false;
     }
 
+    // Main 40Hz Combined Controller + Keyboard Flight Loop
     setInterval(async () => {
       const pads = navigator.getGamepads();
       const gp = pads[0] || pads[1] || pads[2] || pads[3];
-      if (!gp) return;
-      activeGamepad = gp;
+      activeGamepad = gp || null;
 
-      const btn = (i) => gp.buttons[i] ? gp.buttons[i].pressed : false;
-      const justPressed = (i) => btn(i) && !prevBtns[i];
+      let gpThrottle = 0;
+      let gpSteer = 0;
+      let gpPan = 0;
 
-      if (justPressed(3)) toggleTorch();
-      if (justPressed(5)) cycleGear();
-      if (justPressed(1)) triggerHorn();
+      if (gp) {
+        const btn = (i) => gp.buttons[i] ? gp.buttons[i].pressed : false;
+        const justPressed = (i) => btn(i) && !prevBtns[i];
 
-      const lb = btn(4);
-      if (lb !== !!prevBtns[4]) setControllerPTT(lb);
+        if (justPressed(3)) toggleTorch();     // Y = Spotlight
+        if (justPressed(5)) cycleGear();       // RB = Gear
+        if (justPressed(1)) triggerHorn();     // B = Horn
+        if (justPressed(2)) toggleNVG();       // X = Night Vision (NVG)
 
-      const r2 = gp.buttons[7] ? gp.buttons[7].value : 0;
-      const l2 = gp.buttons[6] ? gp.buttons[6].value : 0;
-      let rawThrottle = l2 - r2;
+        const lb = btn(4);                     // LB = Push-to-Talk
+        if (lb !== gpPTTActive) {
+          gpPTTActive = lb;
+          updatePTTState();
+        }
 
-      if (justPressed(0)) {
-        toggleCruise(Math.round(rawThrottle * 100 * GEARS[gearIdx].scale));
+        const r2 = gp.buttons[7] ? gp.buttons[7].value : 0;
+        const l2 = gp.buttons[6] ? gp.buttons[6].value : 0;
+        gpThrottle = l2 - r2;
+
+        if (justPressed(0)) {                  // A = Cruise Control
+          toggleCruise(lastRawThrottlePower);
+        }
+
+        let stickX = gp.axes[0] || 0;
+        gpSteer = Math.abs(stickX) < 0.08 ? 0 : stickX;
+
+        let panX = gp.axes[2] || 0;
+        gpPan = Math.abs(panX) < 0.10 ? 0 : panX;
+
+        for (let i = 0; i < gp.buttons.length; i++) prevBtns[i] = btn(i);
       }
+
+      // Keyboard Drive Inputs (WASD / Arrow Keys + Q/E Pan)
+      let keyThrottle = 0;
+      if (keysDown["KeyW"] || keysDown["ArrowUp"]) keyThrottle -= 1;    // Forward = negative power
+      if (keysDown["KeyS"] || keysDown["ArrowDown"]) keyThrottle += 1;  // Reverse = positive power
+
+      let keySteer = 0;
+      if (keysDown["KeyA"] || keysDown["ArrowLeft"]) keySteer -= 1;
+      if (keysDown["KeyD"] || keysDown["ArrowRight"]) keySteer += 1;
+
+      let keyPan = 0;
+      if (keysDown["KeyQ"]) keyPan -= 1;
+      if (keysDown["KeyE"]) keyPan += 1;
+
+      // Combine controller and keyboard inputs
+      const rawThrottle = keyThrottle !== 0 ? keyThrottle : gpThrottle;
+      const rawSteer = keySteer !== 0 ? keySteer : gpSteer;
+      const rawPan = keyPan !== 0 ? keyPan : gpPan;
+
+      lastRawThrottlePower = Math.round(rawThrottle * 100 * GEARS[gearIdx].scale);
 
       let power = 0;
       if (cruiseActive) {
-        if (r2 > 0.15 || l2 > 0.15) {
-          toggleCruise(0);
-          power = Math.round(rawThrottle * 100 * GEARS[gearIdx].scale);
+        if (Math.abs(rawThrottle) > 0.15) {
+          toggleCruise(0); // Touching W/S or triggers cancels cruise
+          power = lastRawThrottlePower;
         } else {
           power = cruisePower;
         }
       } else {
-        power = Math.round(rawThrottle * 100 * GEARS[gearIdx].scale);
+        power = lastRawThrottlePower;
       }
 
-      let stickX = gp.axes[0] || 0;
-      if (Math.abs(stickX) < 0.08) stickX = 0;
-      let angle = Math.round(stickX * 90);
-
-      let panX = gp.axes[2] || 0;
-      if (Math.abs(panX) < 0.10) panX = 0;
-      let pan = Math.round(panX * 90);
-
-      for (let i = 0; i < gp.buttons.length; i++) prevBtns[i] = btn(i);
+      const angle = Math.round(rawSteer * 90);
+      const pan = Math.round(rawPan * 90);
 
       const key = `${power},${angle},${pan}`;
       if (key === lastSent) return;
