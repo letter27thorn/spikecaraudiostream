@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Car Phone Auto-WebRTC</title>
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <style>
+    body { background: #111; color: #eee; font-family: system-ui, sans-serif; padding: 18px; text-align: center; }
+    button { width: 100%; font-size: 18px; padding: 16px; margin: 10px 0; border-radius: 10px; border: none; background: #2ecc71; color: #000; font-weight: bold; }
+    #status { color: #f1c40f; margin: 12px 0; font-size: 15px; font-weight: bold; }
+    .meter-wrap { width: 100%; height: 22px; background: #222; border-radius: 11px; overflow: hidden; margin: 12px 0; border: 1px solid #444; }
+    #meterBar { width: 0%; height: 100%; background: #2ecc71; transition: width 0.05s; }
+  </style>
+</head>
+<body>
+  <h2>SPIKE Car Audio Receiver</h2>
+  <button id="readyBtn">1. Start Car Audio Receiver</button>
+  <div id="status">Tap button above first, then click Connect Audio on Chromebook</div>
+
+  <div style="font-size:13px; color:#aaa; margin-top:14px;">Incoming Chromebook Voice Level:</div>
+  <div class="meter-wrap"><div id="meterBar"></div></div>
+
+  <button id="boostBtn" style="background:#00a8e8; color:#fff; font-size:15px; padding:12px;">Audio Boost: OFF (Tap if quiet)</button>
+  <audio id="remoteAudio" autoplay playsinline></audio>
+
+  <script>
+    const PHONE_PEER_ID = "spike-car-phone-letter27thorn";
+    let peer = null;
+    let incomingStreamRef = null;
+    let boostEnabled = false;
+
+    function startLevelMeter(stream) {
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const src = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 256;
+      src.connect(analyser);
+      const data = new Uint8Array(analyser.frequencyBinCount);
+      setInterval(() => {
+        analyser.getByteFrequencyData(data);
+        const avg = data.reduce((a, b) => a + b, 0) / data.length;
+        document.getElementById("meterBar").style.width = Math.min(100, Math.round(avg * 2.5)) + "%";
+      }, 60);
+    }
+
+    document.getElementById("readyBtn").onclick = async () => {
+      const status = document.getElementById("status");
+      const remoteAudio = document.getElementById("remoteAudio");
+
+      try {
+        status.textContent = "Starting phone mic...";
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+          video: false
+        });
+
+        if (peer) peer.destroy();
+        peer = new Peer(PHONE_PEER_ID);
+
+        peer.on("open", () => {
+          status.textContent = "Ready! Now click 'Connect Audio' on Chromebook.";
+          document.getElementById("readyBtn").style.background = "#555";
+          document.getElementById("readyBtn").style.color = "#fff";
+          document.getElementById("readyBtn").textContent = "Receiver Active";
+        });
+
+        peer.on("call", (call) => {
+          status.textContent = "Answering Chromebook...";
+          call.answer(stream);
+          call.on("stream", async (remoteStream) => {
+            incomingStreamRef = remoteStream;
+            remoteAudio.srcObject = remoteStream;
+            remoteAudio.muted = false;
+            remoteAudio.volume = 1.0;
+            try { await remoteAudio.play(); } catch (_) {}
+            startLevelMeter(remoteStream);
+            status.textContent = "Connected! Hold LB on controller to test.";
+          });
+        });
+
+        peer.on("error", (err) => {
+          status.textContent = "Peer error: " + err.type;
+        });
+      } catch (e) {
+        status.textContent = "Error: " + e.message;
+      }
+    };
+
+    document.getElementById("boostBtn").onclick = async () => {
+      if (!incomingStreamRef || boostEnabled) return;
+      boostEnabled = true;
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      if (ctx.state === "suspended") await ctx.resume();
+      const src = ctx.createMediaStreamSource(incomingStreamRef);
+      const gain = ctx.createGain();
+      gain.gain.value = 4.0;
+      src.connect(gain);
+      gain.connect(ctx.destination);
+      document.getElementById("boostBtn").textContent = "Audio Boost: 4x ON";
+      document.getElementById("boostBtn").style.background = "#f39c12";
+    };
+  </script>
+</body>
+</html>
