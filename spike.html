@@ -33,9 +33,9 @@
     #mjpegStream.nvg {
       filter: grayscale(100%) brightness(155%) contrast(125%) sepia(100%) hue-rotate(85deg) saturate(260%);
     }
-    #nvgOverlay {
+  #nvgOverlay {
       position: fixed; inset: 0; pointer-events: none; z-index: 1;
-      background: rgba(0, 255, 102, 0.10);
+      background: radial-gradient(circle, rgba(40, 255, 110, 0.28) 0%, rgba(0, 140, 50, 0.35) 100%);
       mix-blend-mode: screen;
       display: none;
     }
@@ -484,11 +484,14 @@ while True:
       nvgOn = !nvgOn;
       const stream = document.getElementById("mjpegStream");
       const btn = document.getElementById("nvgBtn");
+      const overlay = document.getElementById("nvgOverlay");
 
       if (nvgOn) {
-        stream.style.filter = "grayscale(100%) brightness(165%) contrast(125%) sepia(100%) hue-rotate(85deg) saturate(260%)";
+        stream.style.filter = "grayscale(100%) brightness(165%) contrast(125%)";
+        if (overlay) overlay.style.display = "block";
       } else {
-        stream.style.filter = "none";
+        stream.style.filter = "";
+        if (overlay) overlay.style.display = "none";
       }
 
       btn.classList.toggle("active", nvgOn);
