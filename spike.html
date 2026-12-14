@@ -232,33 +232,6 @@
 </head>
 <body>
 
-  <svg width="0" height="0" style="position:absolute; pointer-events:none;" aria-hidden="true">
-    <defs>
-      <filter id="nvgShader" color-interpolation-filters="sRGB">
-        <feComponentTransfer>
-          <feFuncR type="gamma" amplitude="1.55" exponent="0.45" offset="0.02"/>
-          <feFuncG type="gamma" amplitude="1.55" exponent="0.45" offset="0.02"/>
-          <feFuncB type="gamma" amplitude="1.55" exponent="0.45" offset="0.02"/>
-        </feComponentTransfer>
-
-        <feConvolveMatrix order="3" preserveAlpha="true" kernelMatrix="
-           0  -0.6   0
-          -0.6  3.4 -0.6
-           0  -0.6   0"/>
-
-        <feColorMatrix type="matrix" values="
-          0.08 0.16 0.04 0 0
-          0.35 0.95 0.18 0 0.02
-          0.10 0.22 0.08 0 0
-          0    0    0    1 0"/>
-      </filter>
-    </defs>
-  </svg>
-
-  <div class="viewport">
-    <img id="mjpegStream" alt="" />
-  </div>
-
   <div class="scanlines"></div>
   <div id="nvgOverlay"></div>
 
@@ -500,19 +473,21 @@ while True:
 
     // Fixed NVG Toggle (works on live cross-origin MJPEG streams without CORS blocking)
     function toggleNVG() {
-      nvgActive = !nvgActive;
+      nvgOn = !nvgOn;
       const stream = document.getElementById("mjpegStream");
       const btn = document.getElementById("nvgBtn");
-      stream.classList.toggle("nvg-active", nvgActive);
-      btn.classList.toggle("active", nvgActive);
+      const overlay = document.getElementById("nvgOverlay");
+      stream.classList.toggle("nvg", nvgOn);
+      btn.classList.toggle("active", nvgOn);
+      if (overlay) overlay.classList.toggle("active", nvgOn);
 
-      // Also boost phone camera sensor exposure in dark rooms
+      // Boost phone camera sensor exposure in dark rooms
       const base = getBaseUrl();
       if (base) {
-        fetch(`${base}/settings/exposure?set=${nvgActive ? 12 : 0}`, { mode: "no-cors" }).catch(() => {});
-        fetch(`${base}/settings/night_vision?set=${nvgActive ? "on" : "off"}`, { mode: "no-cors" }).catch(() => {});
+        fetch(`${base}/settings/exposure?set=${nvgOn ? 12 : 0}`, { mode: "no-cors" }).catch(() => {});
+        fetch(`${base}/settings/night_vision?set=${nvgOn ? "on" : "off"}`, { mode: "no-cors" }).catch(() => {});
       }
-      log(nvgActive ? "NVG SHADER + SENSOR BOOST ON" : "NVG OFF");
+      log(nvgOn ? "NVG SHADER + SENSOR BOOST ON" : "NVG OFF");
     }
     document.getElementById("nvgBtn").onclick = toggleNVG;
 
