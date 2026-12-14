@@ -367,7 +367,7 @@ claw_motor  = Motor(Port.B, Direction.CLOCKWISE)  # Port B = Large Motor (Claw)
 drive_motor = Motor(Port.D)                       # Port D = Drive Wheels
 steer_motor = Motor(Port.F)                       # Port F = Steering
 
-# --- 1. Calibrate Steering Center ---
+# --- 1. Calibrate Steering Center & Safe Lock Limits ---
 steer_motor.control.limits(speed=700, acceleration=2500, torque=500)
 left_stop = steer_motor.run_until_stalled(-250, then=Stop.COAST, duty_limit=40)
 right_stop = steer_motor.run_until_stalled(250, then=Stop.COAST, duty_limit=40)
@@ -375,14 +375,22 @@ center_angle = (left_stop + right_stop) // 2
 steer_motor.run_target(500, center_angle, then=Stop.HOLD)
 steer_motor.reset_angle(0)
 
-max_steer = max(15, min(90, abs(right_stop - left_stop) // 2 - 5))
+# Leave a 12-degree buffer before physical stops so full lock never stalls/whines
+max_steer = max(15, min(90, abs(right_stop - left_stop) // 2 - 12))
 
-# --- 2. Calibrate Claw (Full Strength) ---
+# --- 2. Calibrate Claw (Measure Both Closed & Open Stops) ---
 claw_motor.control.limits(speed=1000, acceleration=4000, torque=1000)
-claw_motor.run_until_stalled(500, then=Stop.HOLD, duty_limit=85)
-claw_motor.reset_angle(0)  # 0 deg = fully closed hard stop
 
-claw_motor.run_target(600, -90, then=Stop.HOLD)
+# Find closed stop (0 deg)
+claw_motor.run_until_stalled(500, then=Stop.HOLD, duty_limit=85)
+claw_motor.reset_angle(0)
+
+# Find physical open stop gently, then back off 10 degrees so open never stalls/whines
+raw_open_stop = claw_motor.run_until_stalled(-350, then=Stop.COAST, duty_limit=45)
+claw_open_angle = min(-15, raw_open_stop + 10)
+
+# Move to safe open angle, pause, then close back to 0
+claw_motor.run_target(600, claw_open_angle, then=Stop.HOLD)
 wait(200)
 claw_motor.run_target(600, 0, then=Stop.HOLD)
 claw_closed = True
@@ -407,20 +415,17 @@ while True:
                     raw_angle = int(parts[1])
                     claw_cmd = int(parts[2]) if len(parts) >= 3 else 0
 
-                    # Drive: coast only when throttle is 0
                     if power == 0:
                         drive_motor.stop()
                     else:
                         drive_motor.dc(power)
 
-                    # Steer: always track target cleanly back to 0 center
                     target_steer = int((raw_angle / 90.0) * max_steer)
                     steer_motor.track_target(target_steer)
 
-                    # Claw: open to -90 deg or drive past 0 (+8 deg) to clamp firmly
                     if claw_cmd == 1:
                         if claw_closed:
-                            claw_motor.track_target(-90)
+                            claw_motor.track_target(claw_open_angle)
                             claw_closed = False
                     else:
                         if not claw_closed:
@@ -431,7 +436,6 @@ while True:
         else:
             buf += ch
 
-    # Firm clamping pressure when closed without 100% max-current saturation
     if claw_closed:
         claw_motor.dc(35)
 
