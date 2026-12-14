@@ -482,7 +482,12 @@ while True:
       const stream = document.getElementById("mjpegStream");
       const btn = document.getElementById("nvgBtn");
 
-      stream.classList.toggle("nvg", nvgOn);
+      if (nvgOn) {
+        stream.style.filter = "grayscale(100%) brightness(165%) contrast(125%) sepia(100%) hue-rotate(85deg) saturate(260%)";
+      } else {
+        stream.style.filter = "none";
+      }
+
       btn.classList.toggle("active", nvgOn);
       log(nvgOn ? "NVG ON" : "NVG OFF");
     }
