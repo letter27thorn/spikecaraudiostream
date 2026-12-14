@@ -478,27 +478,7 @@ while True:
       document.getElementById("mjpegStream").style.transform = `scale(${z})`;
     };
 
-   document.getElementById("loadStreamBtn").onclick = () => {
-      const raw = document.getElementById("camUrl").value.trim();
-      if (!raw) return;
-      const img = document.getElementById("mjpegStream");
-      document.getElementById("placeholder").style.display = "none";
-
-      img.crossOrigin = "anonymous";
-      img.src = "";
-      img.src = raw;
-      img.style.display = nvgOn ? "none" : "block";
-      log("STREAMING: " + raw);
-
-      const base = getBaseUrl();
-      if (base) {
-        fetch(`${base}/settings/night_vision?set=off`, { mode: "no-cors" }).catch(() => {});
-        fetch(`${base}/settings/night_vision_gain?set=1`, { mode: "no-cors" }).catch(() => {});
-        fetch(`${base}/settings/exposure?set=0`, { mode: "no-cors" }).catch(() => {});
-      }
-    };
-
-    const nvgGainSlider = document.getElementById("nvgGainSlider");
+   const nvgGainSlider = document.getElementById("nvgGainSlider");
     let streamActive = false;
     let nvgRafId = null;
 
@@ -553,8 +533,6 @@ while True:
       }
     };
 
-    const nvgGainSlider = document.getElementById("nvgGainSlider");
-
     function applyNVGFilter() {
       const overlay = document.getElementById("nvgOverlay");
       const gain = nvgGainSlider ? Number(nvgGainSlider.value) : 240;
@@ -574,6 +552,9 @@ while True:
       nvgOn = !nvgOn;
       applyNVGFilter();
       document.getElementById("nvgBtn").classList.toggle("active", nvgOn);
+      log(nvgOn ? "NVG ON" : "NVG OFF");
+    }
+    document.getElementById("nvgBtn").onclick = toggleNVG;
       log(nvgOn ? "NVG ON" : "NVG OFF");
     }
     document.getElementById("nvgBtn").onclick = toggleNVG;
