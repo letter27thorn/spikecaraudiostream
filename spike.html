@@ -28,12 +28,10 @@
     #mjpegStream {
       width: 100vw; height: 100vh;
       object-fit: contain; display: none;
-      image-rendering: -webkit-optimize-contrast;
-      filter: contrast(102%);
     }
-    /* True Starlight / White-Phosphor Gain: lifts dark shadows without crushing blacks */
+    /* Balanced P43 Green Phosphor Night Vision (lifts shadows without whiteout) */
     #mjpegStream.nvg {
-      filter: grayscale(100%) brightness(210%) contrast(130%);
+      filter: grayscale(100%) brightness(155%) contrast(125%) sepia(100%) hue-rotate(85deg) saturate(260%);
     }
     #nvgOverlay {
       position: fixed; inset: 0; pointer-events: none; z-index: 1;
@@ -469,26 +467,23 @@ while True:
       document.getElementById("placeholder").style.display = "none";
       img.src = url;
       img.style.display = "block";
-    };
 
-    // Fixed NVG Toggle (works on live cross-origin MJPEG streams without CORS blocking)
-    function toggleNVG() {
-      nvgOn = !nvgOn;
-      const stream = document.getElementById("mjpegStream");
-      const btn = document.getElementById("nvgBtn");
-      const overlay = document.getElementById("nvgOverlay");
-
-      stream.classList.toggle("nvg", nvgOn);
-      btn.classList.toggle("active", nvgOn);
-      if (overlay) overlay.classList.toggle("active", nvgOn);
-
-      // Keep phone hardware sensor at normal gain so it doesn't blow out into green fog
+      // Reset any stuck IP Webcam night-vision/exposure settings from earlier tests
       const base = getBaseUrl();
       if (base) {
         fetch(`${base}/settings/night_vision?set=off`, { mode: "no-cors" }).catch(() => {});
         fetch(`${base}/settings/night_vision_gain?set=1`, { mode: "no-cors" }).catch(() => {});
         fetch(`${base}/settings/exposure?set=0`, { mode: "no-cors" }).catch(() => {});
       }
+    };
+
+    function toggleNVG() {
+      nvgOn = !nvgOn;
+      const stream = document.getElementById("mjpegStream");
+      const btn = document.getElementById("nvgBtn");
+
+      stream.classList.toggle("nvg", nvgOn);
+      btn.classList.toggle("active", nvgOn);
       log(nvgOn ? "NVG ON" : "NVG OFF");
     }
     document.getElementById("nvgBtn").onclick = toggleNVG;
