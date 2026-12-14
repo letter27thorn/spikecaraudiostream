@@ -633,7 +633,11 @@ while True:
 
     async function writePybricks(bytes) {
       if (!pbChar) return;
-      await pbChar.writeValueWithResponse(new Uint8Array(bytes));
+      if (pbChar.properties.writeWithoutResponse) {
+        await pbChar.writeValueWithoutResponse(new Uint8Array(bytes));
+      } else {
+        await pbChar.writeValueWithResponse(new Uint8Array(bytes));
+      }
     }
 
     function handleHubTelemetryLine(line) {
@@ -799,7 +803,6 @@ while True:
     let lastRawThrottlePower = 0;
 
     async function sendDrive(power, angle, pan) {
-      // Display positive % for forward driving on HUD even though motor polarity is inverted
       const displaySpeed = -power;
       document.getElementById("hudPower").textContent = `${displaySpeed}%`;
       document.getElementById("powerBar").style.width = `${Math.abs(displaySpeed)}%`;
@@ -808,7 +811,6 @@ while True:
       document.getElementById("hudPan").textContent = `${pan}°`;
       document.getElementById("steerMarker").style.left = `${50 + (angle / 90) * 48}%`;
 
-      // FIXED: Positive power (> 10) is physical REVERSE on your motor setup!
       const isReversing = power > 10;
       if (isReversing !== lastReverseState) {
         lastReverseState = isReversing;
@@ -816,15 +818,12 @@ while True:
       }
 
       if (!pbChar || busy) return;
-      busy = true;
       try {
         const text = `${power},${angle},${pan}\n`;
         const encoded = new TextEncoder().encode(text);
         await writePybricks([0x06, ...encoded]);
       } catch (_) {}
-      busy = false;
     }
-
     // Main 40Hz Combined Controller + Keyboard Flight Loop
     setInterval(async () => {
       const pads = navigator.getGamepads();
