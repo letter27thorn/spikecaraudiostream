@@ -31,9 +31,9 @@
       image-rendering: -webkit-optimize-contrast;
       filter: contrast(102%);
     }
-    /* High-contrast Night Vision filter + green phosphor tint overlay */
+    /* Shadow-lifting Starlight Night Vision filter */
     #mjpegStream.nvg {
-      filter: grayscale(100%) contrast(215%) brightness(165%) sepia(100%) hue-rotate(85deg) saturate(350%);
+      filter: grayscale(100%) brightness(280%) contrast(135%) sepia(100%) hue-rotate(85deg) saturate(400%);
     }
     #nvgOverlay {
       position: fixed; inset: 0; pointer-events: none; z-index: 1;
@@ -477,17 +477,20 @@ while True:
       const stream = document.getElementById("mjpegStream");
       const btn = document.getElementById("nvgBtn");
       const overlay = document.getElementById("nvgOverlay");
+
+      // Match the exact CSS class name (.nvg)
       stream.classList.toggle("nvg", nvgOn);
       btn.classList.toggle("active", nvgOn);
       if (overlay) overlay.classList.toggle("active", nvgOn);
 
-      // Boost phone camera sensor exposure in dark rooms
+      // Turn on IP Webcam's real hardware night-vision frame-averaging & gain on the phone
       const base = getBaseUrl();
       if (base) {
-        fetch(`${base}/settings/exposure?set=${nvgOn ? 12 : 0}`, { mode: "no-cors" }).catch(() => {});
         fetch(`${base}/settings/night_vision?set=${nvgOn ? "on" : "off"}`, { mode: "no-cors" }).catch(() => {});
+        fetch(`${base}/settings/night_vision_gain?set=${nvgOn ? 8 : 1}`, { mode: "no-cors" }).catch(() => {});
+        fetch(`${base}/settings/exposure?set=${nvgOn ? 12 : 0}`, { mode: "no-cors" }).catch(() => {});
       }
-      log(nvgOn ? "NVG SHADER + SENSOR BOOST ON" : "NVG OFF");
+      log(nvgOn ? "NVG GAIN + SENSOR BOOST ON" : "NVG OFF");
     }
     document.getElementById("nvgBtn").onclick = toggleNVG;
 
