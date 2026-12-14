@@ -19,6 +19,8 @@
       overflow: hidden; user-select: none;
     }
 
+    
+
     .viewport {
       position: fixed; inset: 0; width: 100vw; height: 100vh;
       display: flex; align-items: center; justify-content: center;
@@ -28,6 +30,15 @@
     #mjpegStream {
       width: 100vw; height: 100vh;
       object-fit: contain; display: none;
+    }
+
+    #nvgCanvas {
+      width: 100vw;
+      height: 100vh;
+      object-fit: contain;
+      display: none;
+      image-rendering: -webkit-optimize-contrast;
+      image-rendering: crisp-edges;
     }
     /* Balanced P43 Green Phosphor Night Vision (lifts shadows without whiteout) */
     #mjpegStream.nvg {
@@ -488,10 +499,11 @@ while True:
     };
 
     const nvgGainSlider = document.getElementById("nvgGainSlider");
+    let streamActive = false;
     let nvgRafId = null;
 
-    function renderNVGFrame() {
-      if (!nvgOn) return;
+    function renderVideoFrame() {
+      if (!streamActive) return;
       const img = document.getElementById("mjpegStream");
       const canvas = document.getElementById("nvgCanvas");
       if (img && canvas && img.naturalWidth > 0) {
@@ -500,37 +512,57 @@ while True:
           canvas.height = img.naturalHeight;
         }
         const ctx = canvas.getContext("2d");
-        const gain = nvgGainSlider ? Number(nvgGainSlider.value) : 240;
         const z = Number(document.getElementById("zoomSlider").value) / 100;
         canvas.style.transform = `scale(${z})`;
-        ctx.filter = `grayscale(100%) brightness(${gain}%) contrast(140%)`;
+
+        if (nvgOn) {
+          const gain = nvgGainSlider ? Number(nvgGainSlider.value) : 240;
+          ctx.filter = `grayscale(100%) brightness(${gain}%) contrast(140%)`;
+        } else {
+          ctx.filter = "none";
+        }
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
       }
-      nvgRafId = requestAnimationFrame(renderNVGFrame);
+      nvgRafId = requestAnimationFrame(renderVideoFrame);
     }
 
-    function applyNVGFilter() {
-      const stream = document.getElementById("mjpegStream");
+    document.getElementById("loadStreamBtn").onclick = () => {
+      const raw = document.getElementById("camUrl").value.trim();
+      if (!raw) return;
+      const img = document.getElementById("mjpegStream");
       const canvas = document.getElementById("nvgCanvas");
+      document.getElementById("placeholder").style.display = "none";
+
+      img.crossOrigin = "anonymous";
+      img.src = "";
+      img.src = raw;
+      img.style.display = "none";
+      canvas.style.display = "block";
+
+      streamActive = true;
+      if (!nvgRafId) renderVideoFrame();
+      log("STREAMING: " + raw);
+
+      const base = getBaseUrl();
+      if (base) {
+        fetch(`${base}/settings/night_vision?set=off`, { mode: "no-cors" }).catch(() => {});
+        fetch(`${base}/settings/night_vision_gain?set=1`, { mode: "no-cors" }).catch(() => {});
+        fetch(`${base}/settings/exposure?set=0`, { mode: "no-cors" }).catch(() => {});
+        fetch(`${base}/settings/quality?set=85`, { mode: "no-cors" }).catch(() => {});
+        fetch(`${base}/focus`, { mode: "no-cors" }).catch(() => {});
+      }
+    };
+
+    const nvgGainSlider = document.getElementById("nvgGainSlider");
+
+    function applyNVGFilter() {
       const overlay = document.getElementById("nvgOverlay");
       const gain = nvgGainSlider ? Number(nvgGainSlider.value) : 240;
       if (document.getElementById("nvgGainLabel")) {
         document.getElementById("nvgGainLabel").textContent = `${gain}%`;
       }
-
-      if (nvgOn) {
-        stream.style.display = "none";
-        canvas.style.display = "block";
-        if (overlay) overlay.style.display = "block";
-        if (!nvgRafId) renderNVGFrame();
-      } else {
-        if (nvgRafId) {
-          cancelAnimationFrame(nvgRafId);
-          nvgRafId = null;
-        }
-        canvas.style.display = "none";
-        if (stream.src) stream.style.display = "block";
-        if (overlay) overlay.style.display = "none";
+      if (overlay) {
+        overlay.style.display = nvgOn ? "block" : "none";
       }
     }
 
