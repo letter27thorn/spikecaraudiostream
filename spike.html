@@ -33,7 +33,7 @@
     }
     /* High-contrast Night Vision filter + green phosphor tint overlay */
     #mjpegStream.nvg {
-      filter: grayscale(100%) contrast(185%) brightness(145%);
+      filter: url(#nvgShader);
     }
     #nvgOverlay {
       position: fixed; inset: 0; pointer-events: none; z-index: 1;
@@ -227,9 +227,38 @@
       justify-content: space-between; align-items: center; gap: 8px; font-size: 12px;
     }
     .tts-box { display: flex; gap: 4px; align-items: center; }
+
   </style>
 </head>
 <body>
+
+  <svg width="0" height="0" style="position:absolute; pointer-events:none;" aria-hidden="true">
+    <defs>
+      <filter id="nvgShader" color-interpolation-filters="sRGB">
+        <feComponentTransfer>
+          <feFuncR type="gamma" amplitude="1.55" exponent="0.45" offset="0.02"/>
+          <feFuncG type="gamma" amplitude="1.55" exponent="0.45" offset="0.02"/>
+          <feFuncB type="gamma" amplitude="1.55" exponent="0.45" offset="0.02"/>
+        </feComponentTransfer>
+
+        <feConvolveMatrix order="3" preserveAlpha="true" kernelMatrix="
+           0  -0.6   0
+          -0.6  3.4 -0.6
+           0  -0.6   0"/>
+
+        <feColorMatrix type="matrix" values="
+          0.08 0.16 0.04 0 0
+          0.35 0.95 0.18 0 0.02
+          0.10 0.22 0.08 0 0
+          0    0    0    1 0"/>
+      </filter>
+    </defs>
+  </svg>
+
+  <div class="viewport">
+    <img id="mjpegStream" alt="" />
+  </div>
+
   <div class="scanlines"></div>
   <div id="nvgOverlay"></div>
 
