@@ -461,14 +461,17 @@ while True:
     };
 
     document.getElementById("loadStreamBtn").onclick = () => {
-      const url = document.getElementById("camUrl").value.trim();
-      if (!url) return;
+      const raw = document.getElementById("camUrl").value.trim();
+      if (!raw) return;
       const img = document.getElementById("mjpegStream");
       document.getElementById("placeholder").style.display = "none";
-      img.src = url;
-      img.style.display = "block";
 
-      // Reset any stuck IP Webcam night-vision/exposure settings from earlier tests
+      // Reset stream src cleanly so ChromeOS reconnects immediately
+      img.src = "";
+      img.src = raw;
+      img.style.display = "block";
+      log("STREAMING: " + raw);
+
       const base = getBaseUrl();
       if (base) {
         fetch(`${base}/settings/night_vision?set=off`, { mode: "no-cors" }).catch(() => {});
