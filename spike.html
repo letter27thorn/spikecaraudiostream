@@ -500,11 +500,19 @@ while True:
 
     // Fixed NVG Toggle (works on live cross-origin MJPEG streams without CORS blocking)
     function toggleNVG() {
-      nvgOn = !nvgOn;
-      document.getElementById("mjpegStream").classList.toggle("nvg", nvgOn);
-      document.getElementById("nvgOverlay").classList.toggle("active", nvgOn);
-      document.getElementById("nvgBtn").classList.toggle("active", nvgOn);
-      log(nvgOn ? "NIGHT VISION OPTICS: ENGAGED" : "NIGHT VISION OPTICS: OFF");
+      nvgActive = !nvgActive;
+      const stream = document.getElementById("mjpegStream");
+      const btn = document.getElementById("nvgBtn");
+      stream.classList.toggle("nvg-active", nvgActive);
+      btn.classList.toggle("active", nvgActive);
+
+      // Also boost phone camera sensor exposure in dark rooms
+      const base = getBaseUrl();
+      if (base) {
+        fetch(`${base}/settings/exposure?set=${nvgActive ? 12 : 0}`, { mode: "no-cors" }).catch(() => {});
+        fetch(`${base}/settings/night_vision?set=${nvgActive ? "on" : "off"}`, { mode: "no-cors" }).catch(() => {});
+      }
+      log(nvgActive ? "NVG SHADER + SENSOR BOOST ON" : "NVG OFF");
     }
     document.getElementById("nvgBtn").onclick = toggleNVG;
 
