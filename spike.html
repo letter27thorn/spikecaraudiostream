@@ -362,33 +362,41 @@ import uselect
 import sys
 
 hub = PrimeHub()
-drive_motor = Motor(Port.A)
-steer_motor = Motor(Port.B)
 
-# Port C: Large Angular Motor for Claw (Clockwise = Close)
-claw_motor = Motor(Port.C, Direction.CLOCKWISE)
+claw_motor  = Motor(Port.B, Direction.CLOCKWISE)  # Port B = Large Motor (Claw)
+drive_motor = Motor(Port.D)                       # Port D = Drive Wheels
+steer_motor = Motor(Port.F)                       # Port F = Steering
 
-# Raise speed, acceleration, and torque limits to maximum
-claw_motor.control.limits(speed=1000, acceleration=4000, torque=1000)
+# --- 1. Calibrate Steering Center ---
+steer_motor.control.limits(speed=600, acceleration=2000, torque=400)
+left_stop = steer_motor.run_until_stalled(-250, then=Stop.COAST, duty_limit=40)
+right_stop = steer_motor.run_until_stalled(250, then=Stop.COAST, duty_limit=40)
+center_angle = (left_stop + right_stop) // 2
+steer_motor.run_target(400, center_angle, then=Stop.COAST)
+steer_motor.reset_angle(0)
+steer_motor.stop()  # Relax motor so it doesn't buzz at center
 
-# --- Startup Claw Calibration ---
-# 1. Close clockwise at max power/torque until physically stalled
-claw_motor.run_until_stalled(500, then=Stop.HOLD, duty_limit=100)
-claw_motor.reset_angle(0)  # 0 deg = fully closed hard stop
+max_steer = max(15, min(90, abs(right_stop - left_stop) // 2 - 5))
 
-# 2. Open 90 degrees counter-clockwise (-90)
-claw_motor.run_target(600, -90, then=Stop.HOLD)
-wait(250)
+# --- 2. Calibrate Claw ---
+claw_motor.control.limits(speed=800, acceleration=3000, torque=550)
+claw_motor.run_until_stalled(450, then=Stop.COAST, duty_limit=65)
+claw_motor.reset_angle(0)
 
-# 3. Close back to 0 degrees and clamp hard
-claw_motor.run_target(600, 0, then=Stop.HOLD)
+claw_motor.run_target(500, -90, then=Stop.COAST)
+wait(200)
+claw_motor.run_until_stalled(450, then=Stop.COAST, duty_limit=65)
+claw_motor.stop()
 claw_closed = True
+
+ROLL_OFFSET = 180
 
 keyboard = uselect.poll()
 keyboard.register(sys.stdin, uselect.POLLIN)
 
 buf = ""
 telem_timer = StopWatch()
+last_steer = 0
 
 while True:
     while keyboard.poll(0):
@@ -399,35 +407,48 @@ while True:
             if len(parts) >= 2:
                 try:
                     power = int(parts[0])
-                    angle = int(parts[1])
-                    # 3rd value: 0 = Closed (force shut), 1 = Open (-90 deg)
+                    raw_angle = int(parts[1])
                     claw_cmd = int(parts[2]) if len(parts) >= 3 else 0
 
-                    drive_motor.dc(power)
-                    steer_motor.track_target(angle)
-
-                    if claw_cmd == 1:
-                        if claw_closed:
-                            claw_motor.track_target(-90)
-                            claw_closed = False
+                    # Drive: coast silently when throttle is 0
+                    if power == 0:
+                        drive_motor.stop()
                     else:
-                        if not claw_closed:
-                            claw_motor.track_target(10)
-                            claw_closed = True
+                        drive_motor.dc(power)
+
+                    # Steer: move to target, then relax at center to eliminate idle buzz
+                    target_steer = int((raw_angle / 90.0) * max_steer)
+                    if target_steer == 0:
+                        if last_steer != 0:
+                            steer_motor.run_target(500, 0, then=Stop.COAST, wait=False)
+                        elif abs(steer_motor.angle()) <= 3:
+                            steer_motor.stop()
+                    else:
+                        steer_motor.track_target(target_steer)
+                    last_steer = target_steer
+
+                    # Claw: pulse shut once and cut power (no continuous stall whine)
+                    if claw_cmd == 1 and claw_closed:
+                        claw_motor.run_target(600, -90, then=Stop.HOLD, wait=False)
+                        claw_closed = False
+                    elif claw_cmd == 0 and not claw_closed:
+                        claw_motor.run_target(600, 0, then=Stop.COAST, wait=False)
+                        claw_closed = True
                 except ValueError:
                     pass
         else:
             buf += ch
 
-    # Continuously apply maximum clamping torque whenever claw is closed
-    if claw_closed:
-        claw_motor.dc(100)
+    # Once the closing claw reaches 0 deg, cut power completely so it stops whining
+    if claw_closed and claw_motor.done():
+        claw_motor.stop()
 
     if telem_timer.time() >= 120:
         telem_timer.reset()
         pitch, roll = hub.imu.tilt()
+        adjusted_roll = ((roll + ROLL_OFFSET + 180) % 360) - 180
         batt_mv = hub.battery.voltage()
-        print("T:{},{},{}".format(pitch, roll, batt_mv))
+        print("T:{},{},{}".format(pitch, adjusted_roll, batt_mv))
 
     wait(10)
   </script>
