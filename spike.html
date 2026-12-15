@@ -1109,8 +1109,8 @@ function renderVideoFrame() {
       return { notes, durationMs: currentMs };
     }
 
-    function getMidiCurrentHz(now) {
-      if (!midiPlaying || midiNotes.length === 0) return 0;
+    function getMidiVoices(now) {
+      if (!midiPlaying || midiNotes.length === 0) return [0, 0, 0];
 
       if (midiLastFrameMs > 0) {
         midiCursorMs += (now - midiLastFrameMs) * midiTempoScale;
@@ -1121,53 +1121,44 @@ function renderVideoFrame() {
         midiPlaying = false;
         midiCursorMs = 0;
         midiLastFrameMs = 0;
-        arpStep = 0;
         document.getElementById("midiPlayBtn").textContent = "PLAY";
         document.getElementById("midiPlayBtn").classList.remove("active");
-        return 0;
+        return [0, 0, 0];
       }
 
       const sec = Math.floor(midiCursorMs / 1000);
       document.getElementById("midiTimeLabel").textContent =
         `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
 
-      // Collect unique active pitches and track most recent attack
-      const activeSet = new Set();
-      let newestStart = -1;
+      const freshSet = new Set();
+      const sustainSet = new Set();
+
       for (let i = 0; i < midiNotes.length; i++) {
         const n = midiNotes[i];
         if (n.startMs > midiCursorMs) break;
         if (n.endMs > midiCursorMs) {
-          activeSet.add(n.hz);
-          if (n.startMs > newestStart) newestStart = n.startMs;
+          if ((midiCursorMs - n.startMs) < 140) {
+            freshSet.add(n.hz);
+          } else {
+            sustainSet.add(n.hz);
+          }
         }
       }
 
-      if (activeSet.size === 0) return 0;
+      if (freshSet.size === 0 && sustainSet.size === 0) return [0, 0, 0];
 
-      // Sort highest-to-lowest so lead violin melody is always voice 0
-      const sorted = Array.from(activeSet).sort((a, b) => b - a);
+      // Prioritize fresh melody attacks first, followed by sustained harmony & bass
+      const freshSorted = Array.from(freshSet).sort((a, b) => b - a);
+      const sustainSorted = Array.from(sustainSet).sort((a, b) => b - a);
+      const merged = [...freshSorted, ...sustainSorted.filter(hz => !freshSet.has(hz))];
 
-      // Keep top 3 distinct voices (Lead + Inner + Bass) so fast passages stay crisp
-      const voices = sorted.length <= 3
-        ? sorted
-        : [sorted[0], sorted[Math.floor(sorted.length / 2)], sorted[sorted.length - 1]];
-
-      // Reset arpeggio phase on every new note attack so the lead note hits first on the beat
-      if (newestStart !== lastNoteOnMs) {
-        lastNoteOnMs = newestStart;
-        arpStep = 0;
-      }
-
-      const hz = voices[arpStep % voices.length];
-      arpStep++;
-      return hz;
+      return [
+        merged[0] || 0,
+        merged[1] || 0,
+        merged[2] || 0
+      ];
     }
-
-    document.getElementById("midiLoadBtn").onclick = () => {
-   document.getElementById("midiFileInput").click();
- };
-
+    
  document.getElementById("midiFileInput").onchange = async (e) => {
    const file = e.target.files[0];
    if (!file) return;
@@ -1222,7 +1213,7 @@ function renderVideoFrame() {
       document.getElementById("midiVolLabel").textContent = midiVolume === 0 ? "MUTE" : `${midiVolume}%`;
     };
 
-    async function sendDrive(power, angle, clawState, toneHz = 0, vol = 100) {
+    async function sendDrive(power, angle, clawState, voices = [0, 0, 0], vol = 100) {
       const displaySpeed = -power;
       document.getElementById("hudPower").textContent = `${displaySpeed}%`;
       document.getElementById("powerBar").style.width = `${Math.abs(displaySpeed)}%`;
@@ -1232,7 +1223,7 @@ function renderVideoFrame() {
 
       if (!pbChar || busy || bleWriting) return;
       try {
-        const text = `${power},${angle},${clawState},${toneHz},${vol}\n`;
+        const text = `${power},${angle},${clawState},${voices[0]},${voices[1]},${voices[2]},${vol}\n`;
         const encoded = new TextEncoder().encode(text);
         await writePybricks([0x06, ...encoded], false);
       } catch (_) {}
@@ -1343,15 +1334,15 @@ function renderVideoFrame() {
       }
 
 const now = performance.now();
-      const toneHz = midiVolume === 0 ? 0 : getMidiCurrentHz(now);
-      const key = `${power},${angle},${clawState},${toneHz},${midiVolume}`;
+      const voices = midiVolume === 0 ? [0, 0, 0] : getMidiVoices(now);
+      const key = `${power},${angle},${clawState},${voices[0]},${voices[1]},${voices[2]},${midiVolume}`;
       if (key === lastSent && (now - lastSendTime) < 100) return;
 
       lastSent = key;
       lastSendTime = now;
 
-      await sendDrive(power, angle, clawState, toneHz, midiVolume);
-    }, 30);
+      await sendDrive(power, angle, clawState, voices, midiVolume);
+    }, 10);
   </script>
 </body>
 </html>
