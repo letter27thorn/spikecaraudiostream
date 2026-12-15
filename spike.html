@@ -980,13 +980,15 @@ function renderVideoFrame() {
 
     let lastRawThrottlePower = 0;
 
-    // --- Multi-Track MIDI Parser & Polyphonic Arpeggiator ---
+    // --- Multi-Track MIDI Parser & Articulated Polyphonic Arpeggiator ---
     let midiNotes = [];       // [{ startMs, endMs, hz }]
     let midiDurationMs = 0;
     let midiPlaying = false;
     let midiCursorMs = 0;
     let midiLastFrameMs = 0;
     let midiTempoScale = 1.0;
+    let arpStep = 0;
+    let lastNoteOnMs = -1;
 
     function parseMidiFile(buffer) {
       const view = new DataView(buffer);
@@ -1012,7 +1014,7 @@ function renderVideoFrame() {
       const division = view.getUint16(pos + 4);
       pos += headerLen;
 
-      const rawEvents = []; // { tick, type, note, tempo }
+      const rawEvents = [];
 
       for (let t = 0; t < numTracks; t++) {
         if (pos + 8 > view.byteLength) break;
@@ -1051,7 +1053,6 @@ function renderVideoFrame() {
             const d1 = view.getUint8(pos++);
             const d2 = (cmd !== 0xc0 && cmd !== 0xd0) ? view.getUint8(pos++) : 0;
 
-            // Skip percussion channel 10 (index 9) so drums don't drown out melodies
             if (ch !== 9) {
               if (cmd === 0x90 && d2 > 0) {
                 rawEvents.push({ tick, type: "on", note: d1, track: t, ch });
@@ -1064,14 +1065,14 @@ function renderVideoFrame() {
         pos = trackEnd;
       }
 
-      // Sort chronologically (tempo changes before note-offs before note-ons at identical ticks)
+      // Process Note-Offs strictly before Note-Ons at identical ticks
       const order = { tempo: 0, off: 1, on: 2 };
       rawEvents.sort((a, b) => a.tick - b.tick || order[a.type] - order[b.type]);
 
-      let usPerBeat = 500000; // Default 120 BPM
+      let usPerBeat = 500000;
       let lastTick = 0;
       let currentMs = 0;
-      const activeMap = new Map();
+      const activeMap = new Map(); // key -> array of start times (handles overlapping same-pitch notes)
       const notes = [];
 
       for (const ev of rawEvents) {
@@ -1084,15 +1085,18 @@ function renderVideoFrame() {
           usPerBeat = ev.tempo;
         } else if (ev.type === "on") {
           const key = `${ev.track}:${ev.ch}:${ev.note}`;
-          if (!activeMap.has(key)) activeMap.set(key, currentMs);
+          if (!activeMap.has(key)) activeMap.set(key, []);
+          activeMap.get(key).push(currentMs);
         } else if (ev.type === "off") {
           const key = `${ev.track}:${ev.ch}:${ev.note}`;
-          if (activeMap.has(key)) {
-            const startMs = activeMap.get(key);
-            activeMap.delete(key);
+          const stack = activeMap.get(key);
+          if (stack && stack.length > 0) {
+            const startMs = stack.shift();
             if (currentMs > startMs) {
               const hz = Math.round(440 * Math.pow(2, (ev.note - 69) / 12));
-              notes.push({ startMs, endMs: currentMs, hz });
+              // Trim 12ms off the end of each note so rapid repeated 16th notes articulate cleanly
+              const articulatedEnd = Math.max(startMs + 20, currentMs - 12);
+              notes.push({ startMs, endMs: articulatedEnd, hz });
             }
           }
         }
@@ -1114,6 +1118,7 @@ function renderVideoFrame() {
         midiPlaying = false;
         midiCursorMs = 0;
         midiLastFrameMs = 0;
+        arpStep = 0;
         document.getElementById("midiPlayBtn").textContent = "PLAY";
         document.getElementById("midiPlayBtn").classList.remove("active");
         return 0;
@@ -1123,44 +1128,63 @@ function renderVideoFrame() {
       document.getElementById("midiTimeLabel").textContent =
         `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
 
-      // Collect all active melody notes across all tracks at current timestamp
-      const activeHz = [];
+      // Collect unique active pitches and track most recent attack
+      const activeSet = new Set();
+      let newestStart = -1;
       for (let i = 0; i < midiNotes.length; i++) {
         const n = midiNotes[i];
         if (n.startMs > midiCursorMs) break;
-        if (n.endMs > midiCursorMs) activeHz.push(n.hz);
+        if (n.endMs > midiCursorMs) {
+          activeSet.add(n.hz);
+          if (n.startMs > newestStart) newestStart = n.startMs;
+        }
       }
 
-      if (activeHz.length === 0) return 0;
-      if (activeHz.length === 1) return activeHz[0];
+      if (activeSet.size === 0) return 0;
 
-      // Rapidly cycle through simultaneous notes every 45ms so all tracks sound together
-      const voiceIdx = Math.floor(now / 45) % activeHz.length;
-      return activeHz[voiceIdx];
+      // Sort highest-to-lowest so lead violin melody is always voice 0
+      const sorted = Array.from(activeSet).sort((a, b) => b - a);
+
+      // Keep top 3 distinct voices (Lead + Inner + Bass) so fast passages stay crisp
+      const voices = sorted.length <= 3
+        ? sorted
+        : [sorted[0], sorted[Math.floor(sorted.length / 2)], sorted[sorted.length - 1]];
+
+      // Reset arpeggio phase on every new note attack so the lead note hits first on the beat
+      if (newestStart !== lastNoteOnMs) {
+        lastNoteOnMs = newestStart;
+        arpStep = 0;
+      }
+
+      const hz = voices[arpStep % voices.length];
+      arpStep++;
+      return hz;
     }
 
     document.getElementById("midiLoadBtn").onclick = () => {
-      document.getElementById("midiFileInput").click();
-    };
+   document.getElementById("midiFileInput").click();
+ };
 
-    document.getElementById("midiFileInput").onchange = async (e) => {
-      const file = e.target.files[0];
-      if (!file) return;
-      try {
-        const buf = await file.arrayBuffer();
-        const parsed = parseMidiFile(buf);
-        midiNotes = parsed.notes;
-        midiDurationMs = parsed.durationMs;
-        midiCursorMs = 0;
-        midiLastFrameMs = 0;
-        midiPlaying = true;
-        document.getElementById("midiPlayBtn").textContent = "PAUSE";
-        document.getElementById("midiPlayBtn").classList.add("active");
-        log(`MIDI LOADED: ${file.name} (${midiNotes.length} NOTES)`);
-      } catch (err) {
-        log("MIDI ERR: " + err.message);
-      }
-    };
+ document.getElementById("midiFileInput").onchange = async (e) => {
+   const file = e.target.files[0];
+   if (!file) return;
+   try {
+     const buf = await file.arrayBuffer();
+     const parsed = parseMidiFile(buf);
+     midiNotes = parsed.notes;
+     midiDurationMs = parsed.durationMs;
+     midiCursorMs = 0;
+     midiLastFrameMs = 0;
+     arpStep = 0;
+     lastNoteOnMs = -1;
+     midiPlaying = true;
+     document.getElementById("midiPlayBtn").textContent = "PAUSE";
+     document.getElementById("midiPlayBtn").classList.add("active");
+     log(`MIDI LOADED: ${file.name} (${midiNotes.length} NOTES)`);
+   } catch (err) {
+     log("MIDI ERR: " + err.message);
+   }
+ };
 
     document.getElementById("midiPlayBtn").onclick = () => {
       if (midiNotes.length === 0) { log("LOAD A .MID FILE FIRST"); return; }
