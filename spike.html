@@ -812,10 +812,15 @@ function renderVideoFrame() {
       }
       bleWriting = true;
       try {
-        if (pbChar.properties.writeWithoutResponse) {
-          await pbChar.writeValueWithoutResponse(new Uint8Array(bytes));
-        } else {
-          await pbChar.writeValueWithResponse(new Uint8Array(bytes));
+        const payload = new Uint8Array(bytes);
+        const chunkLimit = Math.max(20, maxBleWriteSize);
+        for (let i = 0; i < payload.length; i += chunkLimit) {
+          const chunk = payload.slice(i, i + chunkLimit);
+          if (pbChar.properties.writeWithoutResponse) {
+            await pbChar.writeValueWithoutResponse(chunk);
+          } else {
+            await pbChar.writeValueWithResponse(chunk);
+          }
         }
       } finally {
         bleWriting = false;
@@ -1158,6 +1163,10 @@ function renderVideoFrame() {
         merged[2] || 0
       ];
     }
+
+  document.getElementById("midiLoadBtn").onclick = () => {
+      document.getElementById("midiFileInput").click();
+    };
     
  document.getElementById("midiFileInput").onchange = async (e) => {
    const file = e.target.files[0];
@@ -1184,6 +1193,7 @@ function renderVideoFrame() {
       if (midiNotes.length === 0) { log("LOAD A .MID FILE FIRST"); return; }
       midiPlaying = !midiPlaying;
       midiLastFrameMs = midiPlaying ? performance.now() : 0;
+      lastSent = "";
       const btn = document.getElementById("midiPlayBtn");
       btn.textContent = midiPlaying ? "PAUSE" : "PLAY";
       btn.classList.toggle("active", midiPlaying);
@@ -1193,12 +1203,12 @@ function renderVideoFrame() {
       midiPlaying = false;
       midiCursorMs = 0;
       midiLastFrameMs = 0;
+      lastSent = "";
       document.getElementById("midiPlayBtn").textContent = "PLAY";
       document.getElementById("midiPlayBtn").classList.remove("active");
       document.getElementById("midiTimeLabel").textContent = "0:00";
       log("MIDI RESET");
     };
-
     const midiTempoSlider = document.getElementById("midiTempoSlider");
     midiTempoSlider.oninput = () => {
       const pct = Number(midiTempoSlider.value);
