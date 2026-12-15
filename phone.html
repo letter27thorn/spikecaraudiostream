@@ -48,6 +48,7 @@
     let pbChar = null;
     let bleWriting = false;
     let queuedPayload = null;
+    let lastHubWriteMs = 0;
     let rxBuffer = "";
 
     function ensureAudioCtx() {
@@ -127,11 +128,13 @@
 
     async function writeToHub(str) {
       if (!pbChar) return;
-      if (bleWriting) {
+      const now = performance.now();
+      if (bleWriting || (now - lastHubWriteMs < 22)) {
         queuedPayload = str;
         return;
       }
       bleWriting = true;
+      lastHubWriteMs = now;
       try {
         const enc = new TextEncoder();
         const payload = new Uint8Array([0x06, ...enc.encode(str)]);
@@ -151,7 +154,7 @@
         if (queuedPayload !== null) {
           const next = queuedPayload;
           queuedPayload = null;
-          writeToHub(next);
+          setTimeout(() => writeToHub(next), 5);
         }
       }
     }
@@ -170,6 +173,8 @@
         });
         device.addEventListener("gattserverdisconnected", () => {
           pbChar = null;
+          bleWriting = false;
+          queuedPayload = null;
           bleStatus.style.color = "#ff3b3b";
           bleStatus.textContent = "HUB BLE: DISCONNECTED (TAP STEP 2 TO RELINK)";
           document.getElementById("bleBtn").style.background = "#002812";
