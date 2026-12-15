@@ -6,7 +6,7 @@
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <style>
     body { background: #050d08; color: #00ff66; font-family: 'Courier New', monospace; padding: 16px; text-align: center; }
-    button { width: 100%; font-family: inherit; font-size: 16px; padding: 15px; margin: 8px 0; border: 1px solid #00ff66; background: #002812; color: #00ff66; font-weight: bold; }
+    button { width: 100%; font-family: inherit; font-size: 16px; padding: 15px; margin: 8px 0; border: 1px solid #00ff66; background: #002812; color: #00ff66; font-weight: bold; cursor: pointer; }
     button:disabled { opacity: 0.45; }
     #status, #bleStatus { color: #ffaa00; margin: 8px 0; font-size: 14px; font-weight: bold; }
     .meter-wrap { width: 100%; height: 20px; background: #001a0b; border: 1px solid #00ff66; margin: 10px 0; }
@@ -45,7 +45,6 @@
     let latestG = "1.0";
     let latestBatt = "--";
 
-    // Local Phone -> SPIKE Hub BLE State
     let pbChar = null;
     let bleWriting = false;
     let queuedPayload = null;
@@ -126,7 +125,6 @@
       }, 40);
     }
 
-    // Write forwarded drive/MIDI commands to the nearby SPIKE Hub over BLE
     async function writeToHub(str) {
       if (!pbChar) return;
       if (bleWriting) {
@@ -158,9 +156,13 @@
       }
     }
 
-    // Step 2: Connect Phone directly to SPIKE Prime Hub over Web Bluetooth
     document.getElementById("bleBtn").onclick = async () => {
       const bleStatus = document.getElementById("bleStatus");
+      if (!navigator.bluetooth) {
+        bleStatus.style.color = "#ff3b3b";
+        bleStatus.textContent = "ERR: OPEN PAGE OVER HTTPS (NOT FILE://) FOR BLUETOOTH";
+        return;
+      }
       try {
         bleStatus.textContent = "SCANNING FOR PYBRICKS HUB...";
         const device = await navigator.bluetooth.requestDevice({
@@ -195,4 +197,129 @@
         });
 
         bleStatus.style.color = "#00ff66";
-        bleStatus.
+        bleStatus.textContent = "HUB BLE: LINKED & RELAYING";
+        document.getElementById("bleBtn").style.background = "#00ff66";
+        document.getElementById("bleBtn").style.color = "#000";
+        document.getElementById("bleBtn").textContent = "2. HUB BLE LINKED";
+      } catch (e) {
+        bleStatus.style.color = "#ff3b3b";
+        bleStatus.textContent = "HUB BLE ERR: " + e.message;
+      }
+    };
+
+    function startLevelMeter(stream) {
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const src = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 256;
+      src.connect(analyser);
+      const data = new Uint8Array(analyser.frequencyBinCount);
+      setInterval(() => {
+        analyser.getByteFrequencyData(data);
+        const avg = data.reduce((a, b) => a + b, 0) / data.length;
+        document.getElementById("meterBar").style.width = Math.min(100, Math.round(avg * 2.5)) + "%";
+      }, 60);
+    }
+
+    window.addEventListener("devicemotion", (e) => {
+      const acc = e.accelerationIncludingGravity;
+      if (!acc) return;
+      const total = Math.sqrt((acc.x || 0)**2 + (acc.y || 0)**2 + (acc.z || 0)**2);
+      latestG = (total / 9.81).toFixed(1);
+      document.getElementById("gTxt").textContent = `${latestG} G`;
+    });
+
+    if (navigator.getBattery) {
+      navigator.getBattery().then(b => {
+        const updateBatt = () => {
+          latestBatt = Math.round(b.level * 100);
+          document.getElementById("battTxt").textContent = `${latestBatt}%`;
+        };
+        updateBatt();
+        b.addEventListener("levelchange", updateBatt);
+      });
+    }
+
+    setInterval(() => {
+      if (activeConn && activeConn.open) {
+        activeConn.send({ type: "phone_telemetry", batt: latestBatt, gForce: latestG });
+      }
+    }, 500);
+
+    document.getElementById("readyBtn").onclick = async () => {
+      const status = document.getElementById("status");
+      const remoteAudio = document.getElementById("remoteAudio");
+      forceLoudspeakerRoute();
+
+      if ("speechSynthesis" in window) {
+        const unlock = new SpeechSynthesisUtterance("");
+        unlock.volume = 0;
+        window.speechSynthesis.speak(unlock);
+      }
+
+      if (typeof Peer === "undefined") {
+        status.style.color = "#ff3b3b";
+        status.textContent = "ERR: PEERJS FAILED TO LOAD (CHECK INTERNET)";
+        return;
+      }
+
+      try {
+        status.textContent = "INITIALIZING SENSORS & MIC...";
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+          video: false
+        });
+
+        if (peer) peer.destroy();
+        peer = new Peer(PHONE_PEER_ID);
+
+        peer.on("open", () => {
+          status.style.color = "#00ff66";
+          status.textContent = "AVIONICS READY — CLICK 'COMMS' ON HUD";
+          document.getElementById("readyBtn").style.background = "#00ff66";
+          document.getElementById("readyBtn").style.color = "#000";
+          document.getElementById("readyBtn").textContent = "1. AVIONICS ONLINE";
+        });
+
+        peer.on("call", (call) => {
+          call.answer(stream);
+          call.on("stream", async (remoteStream) => {
+            remoteAudio.srcObject = remoteStream;
+            remoteAudio.muted = false;
+            remoteAudio.volume = 1.0;
+            try { await remoteAudio.play(); } catch (_) {}
+            startLevelMeter(remoteStream);
+            status.textContent = "LINKED TO FIGHTER HUD";
+          });
+        });
+
+        peer.on("connection", (conn) => {
+          activeConn = conn;
+          conn.on("data", async (msg) => {
+            if (msg.type === "horn") playHorn();
+            if (msg.type === "reverse") setReverseBeep(msg.active);
+            if (msg.type === "tts") speakText(msg.text);
+            if (msg.type === "ble_cmd" && msg.payload) writeToHub(msg.payload);
+            if (msg.type === "ble_start" && pbChar) {
+              const startBytes = new Uint8Array([0x01, 0x00]);
+              if (pbChar.properties.writeWithoutResponse) {
+                await pbChar.writeValueWithoutResponse(startBytes);
+              } else {
+                await pbChar.writeValueWithResponse(startBytes);
+              }
+            }
+          });
+        });
+
+        peer.on("error", (err) => {
+          status.style.color = "#ff3b3b";
+          status.textContent = "ERR: " + err.type;
+        });
+      } catch (e) {
+        status.style.color = "#ff3b3b";
+        status.textContent = "ERR: " + e.message;
+      }
+    };
+  </script>
+</body>
+</html>
