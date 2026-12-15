@@ -2,12 +2,13 @@
 <html>
 <head>
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>SPIKE Car Avionics & Audio</title>
+  <title>SPIKE Car Avionics & BLE Relay</title>
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <style>
     body { background: #050d08; color: #00ff66; font-family: 'Courier New', monospace; padding: 16px; text-align: center; }
     button { width: 100%; font-family: inherit; font-size: 16px; padding: 15px; margin: 8px 0; border: 1px solid #00ff66; background: #002812; color: #00ff66; font-weight: bold; }
-    #status { color: #ffaa00; margin: 10px 0; font-size: 14px; font-weight: bold; }
+    button:disabled { opacity: 0.45; }
+    #status, #bleStatus { color: #ffaa00; margin: 8px 0; font-size: 14px; font-weight: bold; }
     .meter-wrap { width: 100%; height: 20px; background: #001a0b; border: 1px solid #00ff66; margin: 10px 0; }
     #meterBar { width: 0%; height: 100%; background: #00ff66; transition: width 0.05s; }
     .stats { display: flex; justify-content: space-around; border: 1px solid rgba(0,255,102,0.3); padding: 10px; margin-top: 10px; font-size: 13px; }
@@ -15,9 +16,11 @@
   </style>
 </head>
 <body>
-  <h3>SPIKE CAR AVIONICS NODE</h3>
+  <h3>SPIKE CAR AVIONICS & BLE RELAY</h3>
   <button id="readyBtn">1. ACTIVATE CAR AVIONICS & COMMS</button>
-  <div id="status">TAP ABOVE FIRST, THEN CLICK 'COMMS' ON HUD</div>
+  <button id="bleBtn">2. LINK SPIKE HUB (BLE RELAY)</button>
+  <div id="status">TAP STEP 1 ABOVE, THEN CLICK 'COMMS' ON HUD</div>
+  <div id="bleStatus">HUB BLE: DISCONNECTED</div>
 
   <div style="font-size:12px;">INCOMING VOICE LEVEL:</div>
   <div class="meter-wrap"><div id="meterBar"></div></div>
@@ -32,6 +35,9 @@
 
   <script>
     const PHONE_PEER_ID = "spike-car-phone-letter27thorn";
+    const PYBRICKS_SERVICE = "c5f50001-8280-46da-89f4-6d8051e4aeef";
+    const PYBRICKS_CHAR    = "c5f50002-8280-46da-89f4-6d8051e4aeef";
+
     let peer = null;
     let activeConn = null;
     let sfxCtx = null;
@@ -39,19 +45,24 @@
     let latestG = "1.0";
     let latestBatt = "--";
 
+    // Local Phone -> SPIKE Hub BLE State
+    let pbChar = null;
+    let bleWriting = false;
+    let queuedPayload = null;
+    let rxBuffer = "";
+
     function ensureAudioCtx() {
       if (!sfxCtx) sfxCtx = new (window.AudioContext || window.webkitAudioContext)();
       if (sfxCtx.state === "suspended") sfxCtx.resume();
     }
 
-    // Forces mobile OS audio routing out of earpiece and onto the bottom loudspeaker
     function forceLoudspeakerRoute() {
       try {
         ensureAudioCtx();
         const now = sfxCtx.currentTime;
         const osc = sfxCtx.createOscillator();
         const gain = sfxCtx.createGain();
-        osc.frequency.setValueAtTime(1, now); // 1 Hz inaudible wake pulse
+        osc.frequency.setValueAtTime(1, now);
         gain.gain.setValueAtTime(0.001, now);
         osc.connect(gain);
         gain.connect(sfxCtx.destination);
@@ -60,7 +71,6 @@
       } catch (_) {}
     }
 
-    // Dual-Tone Car Horn Synthesizer
     function playHorn() {
       forceLoudspeakerRoute();
       const now = sfxCtx.currentTime;
@@ -78,7 +88,6 @@
       });
     }
 
-    // Backup Beeper
     function setReverseBeep(active) {
       if (active && !reverseInterval) {
         const beep = () => {
@@ -103,7 +112,6 @@
       }
     }
 
-    // Robotic Text-to-Speech routed to Loudspeaker
     function speakText(text) {
       if (!("speechSynthesis" in window) || !text) return;
       forceLoudspeakerRoute();
@@ -118,103 +126,73 @@
       }, 40);
     }
 
-    function startLevelMeter(stream) {
-      const ctx = new (window.AudioContext || window.webkitAudioContext)();
-      const src = ctx.createMediaStreamSource(stream);
-      const analyser = ctx.createAnalyser();
-      analyser.fftSize = 256;
-      src.connect(analyser);
-      const data = new Uint8Array(analyser.frequencyBinCount);
-      setInterval(() => {
-        analyser.getByteFrequencyData(data);
-        const avg = data.reduce((a, b) => a + b, 0) / data.length;
-        document.getElementById("meterBar").style.width = Math.min(100, Math.round(avg * 2.5)) + "%";
-      }, 60);
-    }
-
-    // Phone G-Force Sensor
-    window.addEventListener("devicemotion", (e) => {
-      const acc = e.accelerationIncludingGravity;
-      if (!acc) return;
-      const total = Math.sqrt((acc.x || 0)**2 + (acc.y || 0)**2 + (acc.z || 0)**2);
-      latestG = (total / 9.81).toFixed(1);
-      document.getElementById("gTxt").textContent = `${latestG} G`;
-    });
-
-    // Phone Battery Monitor
-    if (navigator.getBattery) {
-      navigator.getBattery().then(b => {
-        const updateBatt = () => {
-          latestBatt = Math.round(b.level * 100);
-          document.getElementById("battTxt").textContent = `${latestBatt}%`;
-        };
-        updateBatt();
-        b.addEventListener("levelchange", updateBatt);
-      });
-    }
-
-    // Send Telemetry to HUD every 500ms
-    setInterval(() => {
-      if (activeConn && activeConn.open) {
-        activeConn.send({ type: "phone_telemetry", batt: latestBatt, gForce: latestG });
+    // Write forwarded drive/MIDI commands to the nearby SPIKE Hub over BLE
+    async function writeToHub(str) {
+      if (!pbChar) return;
+      if (bleWriting) {
+        queuedPayload = str;
+        return;
       }
-    }, 500);
-
-    document.getElementById("readyBtn").onclick = async () => {
-      const status = document.getElementById("status");
-      const remoteAudio = document.getElementById("remoteAudio");
-      forceLoudspeakerRoute();
-
-      // Unlock speechSynthesis engine on user gesture
-      if ("speechSynthesis" in window) {
-        const unlock = new SpeechSynthesisUtterance("");
-        unlock.volume = 0;
-        window.speechSynthesis.speak(unlock);
-      }
-
+      bleWriting = true;
       try {
-        status.textContent = "INITIALIZING SENSORS & MIC...";
-        const stream = await navigator.mediaDevices.getUserMedia({
-          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-          video: false
-        });
-
-        if (peer) peer.destroy();
-        peer = new Peer(PHONE_PEER_ID);
-
-        peer.on("open", () => {
-          status.textContent = "AVIONICS READY — CLICK 'COMMS' ON HUD";
-          document.getElementById("readyBtn").style.background = "#00ff66";
-          document.getElementById("readyBtn").style.color = "#000";
-          document.getElementById("readyBtn").textContent = "AVIONICS ONLINE";
-        });
-
-        peer.on("call", (call) => {
-          call.answer(stream);
-          call.on("stream", async (remoteStream) => {
-            remoteAudio.srcObject = remoteStream;
-            remoteAudio.muted = false;
-            remoteAudio.volume = 1.0;
-            try { await remoteAudio.play(); } catch (_) {}
-            startLevelMeter(remoteStream);
-            status.textContent = "LINKED TO FIGHTER HUD";
-          });
-        });
-
-        peer.on("connection", (conn) => {
-          activeConn = conn;
-          conn.on("data", (msg) => {
-            if (msg.type === "horn") playHorn();
-            if (msg.type === "reverse") setReverseBeep(msg.active);
-            if (msg.type === "tts") speakText(msg.text);
-          });
-        });
-
-        peer.on("error", (err) => { status.textContent = "ERR: " + err.type; });
+        const enc = new TextEncoder();
+        const payload = new Uint8Array([0x06, ...enc.encode(str)]);
+        const chunkLimit = 20;
+        for (let i = 0; i < payload.length; i += chunkLimit) {
+          const chunk = payload.slice(i, i + chunkLimit);
+          if (pbChar.properties.writeWithoutResponse) {
+            await pbChar.writeValueWithoutResponse(chunk);
+          } else {
+            await pbChar.writeValueWithResponse(chunk);
+          }
+        }
       } catch (e) {
-        status.textContent = "ERR: " + e.message;
+        document.getElementById("bleStatus").textContent = "HUB BLE ERR: " + e.message;
+      } finally {
+        bleWriting = false;
+        if (queuedPayload !== null) {
+          const next = queuedPayload;
+          queuedPayload = null;
+          writeToHub(next);
+        }
       }
-    };
-  </script>
-</body>
-</html>
+    }
+
+    // Step 2: Connect Phone directly to SPIKE Prime Hub over Web Bluetooth
+    document.getElementById("bleBtn").onclick = async () => {
+      const bleStatus = document.getElementById("bleStatus");
+      try {
+        bleStatus.textContent = "SCANNING FOR PYBRICKS HUB...";
+        const device = await navigator.bluetooth.requestDevice({
+          filters: [{ services: [PYBRICKS_SERVICE] }]
+        });
+        device.addEventListener("gattserverdisconnected", () => {
+          pbChar = null;
+          bleStatus.style.color = "#ff3b3b";
+          bleStatus.textContent = "HUB BLE: DISCONNECTED (TAP STEP 2 TO RELINK)";
+          document.getElementById("bleBtn").style.background = "#002812";
+          document.getElementById("bleBtn").style.color = "#00ff66";
+        });
+
+        const server = await device.gatt.connect();
+        const service = await server.getPrimaryService(PYBRICKS_SERVICE);
+        pbChar = await service.getCharacteristic(PYBRICKS_CHAR);
+
+        await pbChar.startNotifications();
+        pbChar.addEventListener("characteristicvaluechanged", (event) => {
+          const val = new Uint8Array(event.target.value.buffer);
+          if (val[0] === 0x01) {
+            rxBuffer += new TextDecoder().decode(val.slice(1));
+            const lines = rxBuffer.split("\n");
+            rxBuffer = lines.pop();
+            for (const line of lines) {
+              const trimmed = line.trim();
+              if (trimmed && activeConn && activeConn.open) {
+                activeConn.send({ type: "hub_telemetry", line: trimmed });
+              }
+            }
+          }
+        });
+
+        bleStatus.style.color = "#00ff66";
+        bleStatus.
