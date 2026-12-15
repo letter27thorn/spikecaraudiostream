@@ -276,6 +276,9 @@
       <input id="midiTempoSlider" type="range" min="25" max="250" value="100" />
       <span id="midiTempoLabel">100%</span>
       <span id="midiTimeLabel" style="min-width:44px; text-align:right;">0:00</span>
+      <span>VOL</span>
+      <input id="midiVolSlider" type="range" min="0" max="100" value="100" style="width:64px;" />
+      <span id="midiVolLabel">100%</span>
     </div>
 
     <button id="nvgBtn">NVG [X/N]</button>
@@ -1212,7 +1215,14 @@ function renderVideoFrame() {
       document.getElementById("midiTempoLabel").textContent = `${pct}%`;
     };
 
-    async function sendDrive(power, angle, clawState, toneHz = 0) {
+    let midiVolume = 100;
+    const midiVolSlider = document.getElementById("midiVolSlider");
+    midiVolSlider.oninput = () => {
+      midiVolume = Number(midiVolSlider.value);
+      document.getElementById("midiVolLabel").textContent = midiVolume === 0 ? "MUTE" : `${midiVolume}%`;
+    };
+
+    async function sendDrive(power, angle, clawState, toneHz = 0, vol = 100) {
       const displaySpeed = -power;
       document.getElementById("hudPower").textContent = `${displaySpeed}%`;
       document.getElementById("powerBar").style.width = `${Math.abs(displaySpeed)}%`;
@@ -1222,7 +1232,7 @@ function renderVideoFrame() {
 
       if (!pbChar || busy || bleWriting) return;
       try {
-        const text = `${power},${angle},${clawState},${toneHz}\n`;
+        const text = `${power},${angle},${clawState},${toneHz},${vol}\n`;
         const encoded = new TextEncoder().encode(text);
         await writePybricks([0x06, ...encoded], false);
       } catch (_) {}
