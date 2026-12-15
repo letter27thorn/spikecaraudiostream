@@ -1249,7 +1249,7 @@ function renderVideoFrame() {
       document.getElementById("midiVolLabel").textContent = midiVolume === 0 ? "MUTE" : `${midiVolume}%`;
     };
 
-    aasync function sendDrive(power, angle, clawState, voices = [0, 0, 0], vol = 100) {
+    async function sendDrive(power, angle, clawState, voices = [0, 0, 0], vol = 100) {
       const displaySpeed = -power;
       document.getElementById("hudPower").textContent = `${displaySpeed}%`;
       document.getElementById("powerBar").style.width = `${Math.abs(displaySpeed)}%`;
@@ -1261,7 +1261,7 @@ function renderVideoFrame() {
       if (!linkReady || busy || bleWriting) return;
       try {
         const text = `${power},${angle},${clawState},${voices[0]},${voices[1]},${voices[2]},${vol}\n`;
-        const encoded = new TextEncoder();
+        const encoded = new TextEncoder().encode(text);
         await writePybricks([0x06, ...encoded], false);
       } catch (_) {}
     }
