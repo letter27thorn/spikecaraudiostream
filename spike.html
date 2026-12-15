@@ -353,7 +353,7 @@
   <canvas id="snapCanvas" style="display:none;"></canvas>
 
   <!-- Baked-In SPIKE Prime Pybricks Script -->
-  <script id="spikePythonCode" type="text/python">
+<script id="spikePythonCode" type="text/python">
 from pybricks.hubs import PrimeHub
 from pybricks.pupdevices import Motor
 from pybricks.parameters import Port, Direction, Stop
@@ -363,45 +363,45 @@ import sys
 
 hub = PrimeHub()
 
-claw_motor  = Motor(Port.B, Direction.CLOCKWISE)  # Port B = Large Motor (Claw)
-drive_motor = Motor(Port.D)                       # Port D = Drive Wheels
-steer_motor = Motor(Port.F)                       # Port F = Steering
+claw_motor  = Motor(Port.B, Direction.CLOCKWISE)  # Claw (worm-gear drive)
+drive_motor = Motor(Port.D)                       # Drive Wheels
+steer_motor = Motor(Port.F)                       # Steering
 
 # --- 1. Calibrate Steering Center & Safe Lock Limits ---
 steer_motor.control.limits(speed=700, acceleration=2500, torque=500)
 left_stop = steer_motor.run_until_stalled(-250, then=Stop.COAST, duty_limit=40)
 right_stop = steer_motor.run_until_stalled(250, then=Stop.COAST, duty_limit=40)
 center_angle = (left_stop + right_stop) // 2
-steer_motor.run_target(500, center_angle, then=Stop.HOLD)
+steer_motor.run_target(500, center_angle, then=Stop.COAST)
 steer_motor.reset_angle(0)
+steer_motor.stop()
 
-# Leave a 12-degree buffer before physical stops so full lock never stalls/whines
 max_steer = max(15, min(90, abs(right_stop - left_stop) // 2 - 12))
 
-# --- 2. Calibrate Claw (Measure Both Closed & Open Stops) ---
-claw_motor.control.limits(speed=1000, acceleration=4000, torque=1000)
+# --- 2. Calibrate Claw (Assumes Claw Starts Closed at 0°) ---
+CLAW_CLOSED_ANGLE = 0
+CLAW_OPEN_ANGLE = -720  # 2 full rotations counter-clockwise
 
-# Find closed stop (0 deg)
-claw_motor.run_until_stalled(500, then=Stop.HOLD, duty_limit=85)
-claw_motor.reset_angle(0)
+claw_motor.control.limits(speed=1000, acceleration=4000, torque=800)
+claw_motor.reset_angle(CLAW_CLOSED_ANGLE)
 
-# Find physical open stop gently, then back off 10 degrees so open never stalls/whines
-raw_open_stop = claw_motor.run_until_stalled(-350, then=Stop.COAST, duty_limit=45)
-claw_open_angle = min(-15, raw_open_stop + 10)
-
-# Move to safe open angle, pause, then close back to 0
-claw_motor.run_target(600, claw_open_angle, then=Stop.HOLD)
+claw_motor.run_target(1000, CLAW_OPEN_ANGLE, then=Stop.COAST)
 wait(200)
-claw_motor.run_target(600, 0, then=Stop.HOLD)
-claw_closed = True
+claw_motor.run_target(1000, CLAW_CLOSED_ANGLE, then=Stop.COAST)
+claw_motor.stop()
 
-ROLL_OFFSET = 180
+# --- 3. Auto-Zero Attitude Indicator ---
+base_pitch, base_roll = hub.imu.tilt()
 
 keyboard = uselect.poll()
 keyboard.register(sys.stdin, uselect.POLLIN)
 
 buf = ""
 telem_timer = StopWatch()
+
+claw_dir = 0  # 1 = opening (Q), -1 = closing (E), 0 = locked/silent
+last_target_steer = None
+steer_settled = True
 
 while True:
     while keyboard.poll(0):
@@ -413,7 +413,7 @@ while True:
                 try:
                     power = int(parts[0])
                     raw_angle = int(parts[1])
-                    claw_cmd = int(parts[2]) if len(parts) >= 3 else 0
+                    claw_dir = int(parts[2]) if len(parts) >= 3 else 0
 
                     if power == 0:
                         drive_motor.stop()
@@ -421,30 +421,44 @@ while True:
                         drive_motor.dc(power)
 
                     target_steer = int((raw_angle / 90.0) * max_steer)
-                    steer_motor.track_target(target_steer)
-
-                    if claw_cmd == 1:
-                        if claw_closed:
-                            claw_motor.track_target(claw_open_angle)
-                            claw_closed = False
-                    else:
-                        if not claw_closed:
-                            claw_motor.track_target(8)
-                            claw_closed = True
+                    if target_steer != last_target_steer:
+                        last_target_steer = target_steer
+                        steer_settled = False
+                    if not steer_settled:
+                        steer_motor.track_target(target_steer)
                 except ValueError:
                     pass
         else:
             buf += ch
 
-    if claw_closed:
-        claw_motor.dc(35)
+    # Cut steering holding power once settled
+    if not steer_settled and last_target_steer is not None:
+        if abs(steer_motor.angle() - last_target_steer) <= 3:
+            steer_motor.stop()
+            steer_settled = True
+
+    # Analog Claw Control within [-720°, 0°] bounds
+    curr_claw = claw_motor.angle()
+    if claw_dir == 1:
+        if curr_claw > CLAW_OPEN_ANGLE + 5:
+            claw_motor.run(-850)
+        else:
+            claw_motor.stop()
+    elif claw_dir == -1:
+        if curr_claw < CLAW_CLOSED_ANGLE - 5:
+            claw_motor.run(850)
+        else:
+            claw_motor.stop()
+    else:
+        claw_motor.stop()
 
     if telem_timer.time() >= 120:
         telem_timer.reset()
         pitch, roll = hub.imu.tilt()
-        adjusted_roll = ((roll + ROLL_OFFSET + 180) % 360) - 180
+        adjusted_pitch = ((pitch - base_pitch + 180) % 360) - 180
+        adjusted_roll = ((roll - base_roll + 180) % 360) - 180
         batt_mv = hub.battery.voltage()
-        print("T:{},{},{}".format(pitch, adjusted_roll, batt_mv))
+        print("T:{},{},{}".format(adjusted_pitch, adjusted_roll, batt_mv))
 
     wait(10)
   </script>
@@ -934,8 +948,6 @@ function renderVideoFrame() {
         if (code === "KeyN") toggleNVG();
         if (code === "KeyF") toggleTorch();
         if (code === "KeyP") takeSnapshot();
-        if (code === "KeyQ") setClaw(true);   // Q = Open Claw 90 deg
-        if (code === "KeyE") setClaw(false);  // E = Close & Clamp Claw
         if (code === "KeyR") rotateCam();
       }
     });
@@ -992,8 +1004,10 @@ function renderVideoFrame() {
         if (justPressed(5)) cycleGear();       // RB = Gear
         if (justPressed(1)) triggerHorn();     // B = Horn
         if (justPressed(2)) toggleNVG();       // X = Night Vision (NVG)
-        if (justPressed(12)) setClaw(true);    // D-Pad Up = Open Claw
-        if (justPressed(13)) setClaw(false);   // D-Pad Down = Clamp Claw
+        // Hold D-Pad Up (12) to open, D-Pad Down (13) to close
+        var gpClawCmd = 0;
+        if (btn(12)) gpClawCmd = 1;
+        else if (btn(13)) gpClawCmd = -1;
 
         const lb = btn(4);                     // LB = Push-to-Talk
         if (lb !== gpPTTActive) {
@@ -1042,7 +1056,33 @@ function renderVideoFrame() {
       }
 
       const angle = Math.round(rawSteer * 90);
-      const clawState = clawOpen ? 1 : 0;
+
+      // Analog claw: 1 = opening (Q / D-Pad Up held), -1 = closing (E / D-Pad Down held), 0 = locked
+      let keyClawCmd = 0;
+      if (keysDown["KeyQ"]) keyClawCmd = 1;
+      else if (keysDown["KeyE"]) keyClawCmd = -1;
+
+      const clawState = keyClawCmd !== 0 ? keyClawCmd : (typeof gpClawCmd !== "undefined" ? gpClawCmd : 0);
+
+      // Update HUD claw button & status tape live
+      const clawBtn = document.getElementById("clawBtn");
+      const hudClaw = document.getElementById("hudClaw");
+      if (clawState === 1) {
+        clawBtn.textContent = "CLAW [Q/E]: OPENING...";
+        clawBtn.classList.remove("warn");
+        clawBtn.classList.add("active");
+        hudClaw.textContent = "OPENING";
+      } else if (clawState === -1) {
+        clawBtn.textContent = "CLAW [Q/E]: CLOSING...";
+        clawBtn.classList.remove("active");
+        clawBtn.classList.add("warn");
+        hudClaw.textContent = "CLOSING";
+      } else {
+        clawBtn.textContent = "CLAW [Q/E]: LOCKED";
+        clawBtn.classList.remove("active");
+        clawBtn.classList.add("warn");
+        hudClaw.textContent = "LOCKED";
+      }
 
       const now = performance.now();
       const key = `${power},${angle},${clawState}`;
