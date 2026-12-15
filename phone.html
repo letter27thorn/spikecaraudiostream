@@ -11,6 +11,7 @@
     .meter-wrap { width: 100%; height: 20px; background: #001a0b; border: 1px solid #00ff66; margin: 10px 0; }
     #meterBar { width: 0%; height: 100%; background: #00ff66; transition: width 0.05s; }
     .stats { display: flex; justify-content: space-around; border: 1px solid rgba(0,255,102,0.3); padding: 10px; margin-top: 10px; font-size: 13px; }
+    #ttsLog { margin-top: 10px; font-size: 12px; color: #88ffbb; min-height: 18px; }
   </style>
 </head>
 <body>
@@ -25,6 +26,7 @@
     <span>BATT: <strong id="battTxt">--%</strong></span>
     <span>G-LOAD: <strong id="gTxt">1.0 G</strong></span>
   </div>
+  <div id="ttsLog">TTS: STANDBY</div>
 
   <audio id="remoteAudio" autoplay playsinline></audio>
 
@@ -42,16 +44,32 @@
       if (sfxCtx.state === "suspended") sfxCtx.resume();
     }
 
+    // Forces mobile OS audio routing out of earpiece and onto the bottom loudspeaker
+    function forceLoudspeakerRoute() {
+      try {
+        ensureAudioCtx();
+        const now = sfxCtx.currentTime;
+        const osc = sfxCtx.createOscillator();
+        const gain = sfxCtx.createGain();
+        osc.frequency.setValueAtTime(1, now); // 1 Hz inaudible wake pulse
+        gain.gain.setValueAtTime(0.001, now);
+        osc.connect(gain);
+        gain.connect(sfxCtx.destination);
+        osc.start(now);
+        osc.stop(now + 0.06);
+      } catch (_) {}
+    }
+
     // Dual-Tone Car Horn Synthesizer
     function playHorn() {
-      ensureAudioCtx();
+      forceLoudspeakerRoute();
       const now = sfxCtx.currentTime;
       [440, 554.37].forEach(freq => {
         const osc = sfxCtx.createOscillator();
         const gain = sfxCtx.createGain();
         osc.type = "sawtooth";
         osc.frequency.setValueAtTime(freq, now);
-        gain.gain.setValueAtTime(0.35, now);
+        gain.gain.setValueAtTime(0.55, now);
         gain.gain.exponentialRampToValueAtTime(0.01, now + 0.45);
         osc.connect(gain);
         gain.connect(sfxCtx.destination);
@@ -64,13 +82,13 @@
     function setReverseBeep(active) {
       if (active && !reverseInterval) {
         const beep = () => {
-          ensureAudioCtx();
+          forceLoudspeakerRoute();
           const now = sfxCtx.currentTime;
           const osc = sfxCtx.createOscillator();
           const gain = sfxCtx.createGain();
           osc.type = "sine";
           osc.frequency.setValueAtTime(1050, now);
-          gain.gain.setValueAtTime(0.25, now);
+          gain.gain.setValueAtTime(0.4, now);
           gain.gain.exponentialRampToValueAtTime(0.01, now + 0.18);
           osc.connect(gain);
           gain.connect(sfxCtx.destination);
@@ -85,14 +103,19 @@
       }
     }
 
-    // Robotic Text-to-Speech
+    // Robotic Text-to-Speech routed to Loudspeaker
     function speakText(text) {
-      if (!("speechSynthesis" in window)) return;
+      if (!("speechSynthesis" in window) || !text) return;
+      forceLoudspeakerRoute();
+      document.getElementById("ttsLog").textContent = `TTS: "${text}"`;
       window.speechSynthesis.cancel();
-      const utter = new SpeechSynthesisUtterance(text);
-      utter.rate = 0.95;
-      utter.pitch = 0.85;
-      window.speechSynthesis.speak(utter);
+      setTimeout(() => {
+        const utter = new SpeechSynthesisUtterance(text);
+        utter.volume = 1.0;
+        utter.rate = 0.95;
+        utter.pitch = 0.85;
+        window.speechSynthesis.speak(utter);
+      }, 40);
     }
 
     function startLevelMeter(stream) {
@@ -140,7 +163,14 @@
     document.getElementById("readyBtn").onclick = async () => {
       const status = document.getElementById("status");
       const remoteAudio = document.getElementById("remoteAudio");
-      ensureAudioCtx();
+      forceLoudspeakerRoute();
+
+      // Unlock speechSynthesis engine on user gesture
+      if ("speechSynthesis" in window) {
+        const unlock = new SpeechSynthesisUtterance("");
+        unlock.volume = 0;
+        window.speechSynthesis.speak(unlock);
+      }
 
       try {
         status.textContent = "INITIALIZING SENSORS & MIC...";
