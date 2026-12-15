@@ -826,6 +826,8 @@ function renderVideoFrame() {
         bleWriting = false;
       }
     }
+    
+    let lastInputSource = "keyboard";
 
     function handleHubTelemetryLine(line) {
       if (!line.startsWith("T:")) return;
@@ -834,6 +836,7 @@ function renderVideoFrame() {
         const pitch = parseFloat(parts[0]) || 0;
         const roll = parseFloat(parts[1]) || 0;
         const volts = (parseFloat(parts[2]) / 1000);
+        const actualSpeed = parts.length >= 4 ? (parseFloat(parts[3]) || 0) : 0;
 
         document.getElementById("hudTilt").textContent = `PITCH ${Math.round(pitch)}° | ROLL ${Math.round(roll)}°`;
         document.getElementById("pitchLadder").style.transform =
@@ -855,6 +858,13 @@ function renderVideoFrame() {
         } else {
           callout.style.borderColor = "var(--hud)";
           callout.style.color = "var(--hud)";
+        }
+
+        // Proportional speed rumble (only if controller is connected and was the last input device)
+        if (activeGamepad && lastInputSource === "gamepad" && actualSpeed > 40) {
+          const norm = Math.min(1, actualSpeed / 1000);
+          // Weak motor hums with speed; strong motor kicks in at higher RPMs
+          rumble(Math.pow(norm, 2) * 0.65, norm * 0.85, 140);
         }
       }
     }
@@ -1321,8 +1331,13 @@ function renderVideoFrame() {
       if (keysDown["KeyQ"]) keyClawCmd = 1;
       else if (keysDown["KeyE"]) keyClawCmd = -1;
 
-      const clawState = keyClawCmd !== 0 ? keyClawCmd : (typeof gpClawCmd !== "undefined" ? gpClawCmd : 0);
+      const gpAnyActive = Math.abs(gpThrottle) > 0 || Math.abs(gpSteer) > 0 || (typeof gpClawCmd !== "undefined" && gpClawCmd !== 0);
+      const keyAnyActive = keyThrottle !== 0 || keySteer !== 0 || keyClawCmd !== 0;
 
+      if (keyAnyActive) lastInputSource = "keyboard";
+      else if (gpAnyActive) lastInputSource = "gamepad";
+
+      const clawState = keyClawCmd !== 0 ? keyClawCmd : (typeof gpClawCmd !== "undefined" ? gpClawCmd : 0);
       // Update HUD claw button & status tape live
       const clawBtn = document.getElementById("clawBtn");
       const hudClaw = document.getElementById("hudClaw");
