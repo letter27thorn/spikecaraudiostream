@@ -806,10 +806,11 @@ function renderVideoFrame() {
     };
 
     async function writePybricks(bytes, waitForTurn = false) {
+      const payload = new Uint8Array(bytes);
       // Forward string commands to phone.html BLE relay when Chromebook isn't directly paired
       if (!pbChar && typeof dataConn !== "undefined" && dataConn && dataConn.open) {
-        if (bytes instanceof Uint8Array && bytes[0] === 0x06) {
-          const str = new TextDecoder().decode(bytes.slice(1));
+        if (payload[0] === 0x06) {
+          const str = new TextDecoder().decode(payload.slice(1));
           dataConn.send({ type: "ble_cmd", payload: str });
         }
         return;
@@ -823,7 +824,6 @@ function renderVideoFrame() {
       }
       bleWriting = true;
       try {
-        const payload = new Uint8Array(bytes);
         const chunkLimit = Math.max(20, maxBleWriteSize);
         for (let i = 0; i < payload.length; i += chunkLimit) {
           const chunk = payload.slice(i, i + chunkLimit);
