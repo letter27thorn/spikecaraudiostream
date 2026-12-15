@@ -757,7 +757,10 @@ function renderVideoFrame() {
               document.getElementById("hudPhoneBatt").textContent = `${msg.batt}%`;
               document.getElementById("hudGForce").textContent = `${msg.gForce} G`;
               if (Number(msg.gForce) > 2.2) rumble(1.0, 1.0, 200);
-            }
+          }
+              if (msg.type === "hub_telemetry" && msg.line) {
+            handleHubTelemetryLine(msg.line);
+          }
           });
         });
 
@@ -803,6 +806,14 @@ function renderVideoFrame() {
     };
 
     async function writePybricks(bytes, waitForTurn = false) {
+      // Forward string commands to phone.html BLE relay when Chromebook isn't directly paired
+      if (!pbChar && typeof dataConn !== "undefined" && dataConn && dataConn.open) {
+        if (bytes instanceof Uint8Array && bytes[0] === 0x06) {
+          const str = new TextDecoder().decode(bytes.slice(1));
+          dataConn.send({ type: "ble_cmd", payload: str });
+        }
+        return;
+      }
       if (!pbChar) return;
       if (bleWriting) {
         if (!waitForTurn) return;
@@ -906,13 +917,18 @@ function renderVideoFrame() {
     };
 
     document.getElementById("startOnlyBtn").onclick = async () => {
-      if (!pbChar) { log("CLICK '1. LINK HUB' FIRST!"); return; }
+      const linkReady = pbChar || (typeof dataConn !== "undefined" && dataConn && dataConn.open);
+      if (!linkReady) { log("CLICK 'COMMS' OR '1. LINK HUB' FIRST!"); return; }
       try {
-        await writePybricks([0x01, 0x00], true);
+        if (pbChar) {
+          await writePybricks([0x01, 0x00], true);
+        } else if (dataConn && dataConn.open) {
+          dataConn.send({ type: "ble_start" });
+        }
         document.getElementById("status").textContent = "SYS: ARMED & ACTIVE";
         document.getElementById("startOnlyBtn").classList.remove("warn");
         document.getElementById("startOnlyBtn").classList.add("active");
-        log("HUB ARMED — CLAW CALIBRATING");
+        log("HUB ARMED — RELAY ACTIVE");
       } catch (e) {
         log("START ERR: " + e.message);
       }
@@ -1360,13 +1376,15 @@ function renderVideoFrame() {
 
 const now = performance.now();
       const voices = midiVolume === 0 ? [0, 0, 0] : getMidiVoices(now);
-      const key = `${power},${angle},${clawState},${voices[0]},${voices[1]},${voices[2]},${midiVolume}`;
-      if (key === lastSent && (now - lastSendTime) < 100) return;
+      const key = `${power},${angle},${clawState},${voices.join(",")},${midiVolume}`;
+      const changed = (key !== lastSent);
 
-      lastSent = key;
-      lastSendTime = now;
-
-      await sendDrive(power, angle, clawState, voices, midiVolume);
+      const linkReady = pbChar || (typeof dataConn !== "undefined" && dataConn && dataConn.open);
+      if (linkReady && (changed || now - lastSendTime >= 100)) {
+        lastSent = key;
+        lastSendTime = now;
+        await sendDrive(power, angle, clawState, voices, midiVolume);
+      }
     }, 10);
   </script>
 </body>
