@@ -2,211 +2,375 @@
 <html>
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SPIKE RELAY — Phone Node</title>
+  <title>SPIKE HUD — Relayed FPV</title>
   <script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
   <style>
+    :root {
+      --hud: #00ff66;
+      --hud-dim: rgba(0, 255, 102, 0.25);
+      --hud-bg: rgba(0, 18, 8, 0.72);
+      --warn: #ffaa00;
+      --alert: #ff3333;
+    }
     * { box-sizing: border-box; }
-    body {
-      margin: 0; padding: 14px; background: #000; color: #00ff66;
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%;
+      background: #000;
+      color: var(--hud);
       font-family: 'Courier New', Courier, monospace;
-      display: flex; flex-direction: column; align-items: center; gap: 10px;
-      min-height: 100vh;
+      overflow: hidden; user-select: none;
     }
-    h2 { margin: 4px 0; font-size: 16px; letter-spacing: 1px; }
-    .id-box {
-      width: 100%; max-width: 420px; padding: 10px;
-      border: 1px solid #00ff66; background: rgba(0, 30, 12, 0.8);
-      text-align: center;
+
+    #remoteVideo {
+      position: fixed; inset: 0; width: 100%; height: 100%;
+      object-fit: cover; z-index: 1; background: #040c07;
     }
-    #myId {
-      font-size: 26px; font-weight: bold; letter-spacing: 2px;
-      margin-top: 4px; color: #ffaa00;
+
+    .scanlines {
+      position: fixed; inset: 0; pointer-events: none; z-index: 2;
+      background: repeating-linear-gradient(
+        to bottom,
+        rgba(0, 255, 102, 0.03) 0px,
+        rgba(0, 255, 102, 0.03) 1px,
+        transparent 1px,
+        transparent 4px
+      );
+    }
+
+    .top-bar {
+      position: fixed; top: 12px; left: 50%; transform: translateX(-50%);
+      z-index: 10; display: flex; align-items: center; gap: 8px;
+      background: var(--hud-bg); border: 1px solid var(--hud-dim);
+      padding: 8px 12px; border-radius: 4px;
+    }
+    input[type="text"] {
+      font-family: inherit; font-size: 12px; padding: 6px 8px; width: 120px;
+      background: rgba(0, 25, 10, 0.9); color: var(--hud);
+      border: 1px solid var(--hud-dim); outline: none;
     }
     button {
-      font-family: inherit; font-size: 13px; font-weight: bold;
-      padding: 10px 14px; width: 100%; max-width: 420px;
-      border: 1px solid #00ff66; background: rgba(0, 40, 15, 0.9);
-      color: #00ff66; text-transform: uppercase; cursor: pointer;
+      font-family: inherit; font-size: 12px; padding: 6px 12px; cursor: pointer;
+      border: 1px solid var(--hud); background: rgba(0, 40, 15, 0.85);
+      color: var(--hud); font-weight: bold; text-transform: uppercase;
+      letter-spacing: 0.5px;
     }
-    button.active { background: #00ff66; color: #000; }
-    button.warn { border-color: #ffaa00; color: #ffaa00; }
-    video {
-      width: 100%; max-width: 420px; border: 1px solid rgba(0,255,102,0.4);
-      background: #050d08;
+    button:hover { background: var(--hud); color: #000; }
+    button.active { background: var(--hud); color: #000; box-shadow: 0 0 10px var(--hud); }
+    button.warn { border-color: var(--warn); color: var(--warn); }
+    button.warn.active { background: var(--warn); color: #000; }
+
+    .hud-panel {
+      position: fixed; left: 14px; top: 50%; transform: translateY(-50%);
+      z-index: 5; width: 240px; padding: 14px;
+      background: var(--hud-bg); border: 1px solid var(--hud-dim);
+      text-align: center;
     }
-    .status-box {
-      width: 100%; max-width: 420px; padding: 8px;
-      border: 1px solid rgba(0,255,102,0.3); font-size: 11px;
-      display: flex; flex-direction: column; gap: 4px;
+
+    .speedo-box {
+      border: 1px solid var(--hud-dim);
+      background: rgba(0, 25, 10, 0.65);
+      padding: 10px 8px;
+      margin-bottom: 12px;
+    }
+    .speedo-label { font-size: 10px; letter-spacing: 1px; opacity: 0.85; }
+    .speedo-val {
+      font-size: 40px; font-weight: bold; line-height: 1.05;
+      text-shadow: 0 0 12px var(--hud-dim);
+    }
+    .speedo-unit { font-size: 11px; color: var(--warn); letter-spacing: 1px; }
+
+    .limit-badge {
+      display: inline-block;
+      margin-top: 4px; padding: 2px 6px; font-size: 10px;
+      border: 1px solid var(--warn); color: var(--warn);
+      background: rgba(40, 25, 0, 0.6);
+    }
+
+    .readout-row {
+      display: flex; justify-content: space-between; align-items: baseline;
+      margin: 4px 0; font-size: 11px;
+    }
+    .big-val { font-size: 18px; font-weight: bold; }
+
+    .bar-bg {
+      width: 100%; height: 8px; background: #00220d;
+      border: 1px solid var(--hud-dim); margin-bottom: 10px;
+    }
+    .bar-fill {
+      height: 100%; width: 0%; background: var(--hud);
+      transition: width 0.06s;
+    }
+
+    .steer-track {
+      width: 100%; height: 8px; border: 1px solid var(--hud-dim);
+      background: #001c0b; position: relative; margin: 4px 0 12px 0;
+    }
+    #steerMarker {
+      position: absolute; top: -3px; left: 50%; width: 8px; height: 12px;
+      background: var(--hud); transform: translateX(-50%);
+      transition: left 0.06s;
+    }
+
+    .wasd-grid {
+      display: inline-grid; grid-template-columns: repeat(3, 34px); gap: 4px;
+      margin-top: 4px;
+    }
+    .key-cap {
+      height: 34px; display: flex; align-items: center; justify-content: center;
+      border: 1px solid var(--hud-dim); background: rgba(0, 30, 12, 0.7);
+      font-size: 13px; font-weight: bold; color: var(--hud-dim);
+    }
+    .key-cap.pressed {
+      border-color: var(--hud); background: var(--hud); color: #000;
+      box-shadow: 0 0 10px var(--hud);
+    }
+    .key-spacer { visibility: hidden; }
+
+    .bottom-bar {
+      position: fixed; bottom: 10px; left: 12px; right: 12px; z-index: 10;
+      background: var(--hud-bg); border: 1px solid var(--hud-dim);
+      padding: 6px 12px; display: flex; justify-content: space-between;
+      font-size: 12px;
     }
   </style>
 </head>
 <body>
-  <h2>SPIKE FPV + BLE RELAY NODE</h2>
 
-  <div class="id-box">
-    <div>ENTER THIS ID IN spike.html:</div>
-    <div id="myId">WAITING...</div>
+  <video id="remoteVideo" autoplay playsinline></video>
+  <div class="scanlines"></div>
+
+  <div class="top-bar">
+    <input type="text" id="phoneIdInput" placeholder="spike-XXXX" />
+    <button id="linkBtn">LINK BOT (RELAY)</button>
+    <button id="limitBtn" class="warn">LIMIT [Z]: 4 MPH</button>
+    <button id="muteBtn" class="warn">AUDIO: ON</button>
   </div>
 
-  <button id="hubBtn">1. LINK SPIKE HUB (BLE)</button>
-  <button id="armBtn" class="warn">2. ARM HUB</button>
-  <button id="startBtn">3. START CAM, MIC & RELAY</button>
+  <div class="hud-panel">
+    <div class="speedo-box">
+      <div class="speedo-label">GROUND SPEED (49.5mm @ 1:4.5)</div>
+      <div class="speedo-val" id="hudMph">0.0</div>
+      <div class="speedo-unit">MPH</div>
+      <div class="limit-badge" id="limitBadge">CAP: 4 MPH</div>
+      <div class="bar-bg" style="margin: 6px 0 0 0;"><div class="bar-fill" id="mphBar"></div></div>
+    </div>
 
-  <video id="localVideo" autoplay playsinline muted></video>
+    <div class="readout-row">
+      <span>DRIVE (PORT A)</span>
+      <span class="big-val" id="hudPower">0%</span>
+    </div>
+    <div class="bar-bg"><div class="bar-fill" id="powerBar"></div></div>
 
-  <div class="status-box">
-    <div id="bleStatus">BLE: DISCONNECTED</div>
-    <div id="netStatus">NET: WAITING FOR START</div>
-    <div id="lastCmd">CMD: NONE</div>
+    <div class="readout-row">
+      <span>STEER (PORT C)</span>
+      <span class="big-val" id="hudSteer">0°</span>
+    </div>
+    <div class="steer-track"><div id="steerMarker"></div></div>
+
+    <div class="wasd-grid">
+      <div class="key-spacer"></div>
+      <div class="key-cap" id="capW">W</div>
+      <div class="key-spacer"></div>
+      <div class="key-cap" id="capA">A</div>
+      <div class="key-cap" id="capS">S</div>
+      <div class="key-cap" id="capD">D</div>
+    </div>
+  </div>
+
+  <div class="bottom-bar">
+    <span id="status">SYS: DISCONNECTED</span>
+    <span id="log">W/S = DRIVE | A/D = STEER | Z = SPEED LIMIT</span>
   </div>
 
   <script>
-    const PYBRICKS_SERVICE = "c5f50001-8280-46da-89f4-6d8051e4aeef";
-    const PYBRICKS_CHAR    = "c5f50002-8280-46da-89f4-6d8051e4aeef";
+    // --- Drivetrain Constants (49.5mm x 20mm tires) ---
+    const WHEEL_DIAMETER_M = 0.0495;
+    const GEAR_RATIO = 4.5;
+    const RPM_TO_MPH = (Math.PI * WHEEL_DIAMETER_M * GEAR_RATIO * 60) / 1609.344;
+    const MAX_DISPLAY_MPH = 5.0;
 
-    let pbChar = null;
-    let maxBleWriteSize = 20;
-    let bleWriting = false;
-    let rxBuffer = "";
+    // --- Z-Key Speed Limiter Steps (1, 2, 3, 4 MPH) ---
+    const SPEED_LIMITS = [1, 2, 3, 4];
+    let limitIdx = 3;
+    let currentMph = 0;
 
-    let localStream = null;
+    let keysDown = {};
+    let lastSent = "";
+    let lastSendTime = 0;
+
     let peer = null;
     let dataConn = null;
+    let mediaCall = null;
+    const remoteVideo = document.getElementById("remoteVideo");
 
-    const shortId = "spike-" + Math.floor(1000 + Math.random() * 9000);
-
-    async function writePybricks(bytes) {
-      if (!pbChar || bleWriting) return;
-      bleWriting = true;
-      try {
-        const payload = new Uint8Array(bytes);
-        const chunkLimit = Math.max(20, maxBleWriteSize);
-        for (let i = 0; i < payload.length; i += chunkLimit) {
-          const chunk = payload.slice(i, i + chunkLimit);
-          if (pbChar.properties.writeWithoutResponse) {
-            await pbChar.writeValueWithoutResponse(chunk);
-          } else {
-            await pbChar.writeValueWithResponse(chunk);
-          }
-        }
-      } catch (e) {
-        document.getElementById("bleStatus").textContent = "BLE ERR: " + e.message;
-      } finally {
-        bleWriting = false;
-      }
+    function log(msg) {
+      document.getElementById("log").textContent = msg;
     }
 
-    // 1. Link Hub over Bluetooth
-    document.getElementById("hubBtn").onclick = async () => {
-      try {
-        const device = await navigator.bluetooth.requestDevice({
-          filters: [{ services: [PYBRICKS_SERVICE] }]
-        });
-        device.addEventListener("gattserverdisconnected", () => {
-          pbChar = null;
-          document.getElementById("bleStatus").textContent = "BLE: DISCONNECTED";
-          document.getElementById("hubBtn").classList.remove("active");
-          document.getElementById("armBtn").classList.remove("active");
-        });
+    const savedId = localStorage.getItem("spike_phone_id");
+    if (savedId) document.getElementById("phoneIdInput").value = savedId;
 
-        const server = await device.gatt.connect();
-        const service = await server.getPrimaryService(PYBRICKS_SERVICE);
-        pbChar = await service.getCharacteristic(PYBRICKS_CHAR);
+    document.getElementById("linkBtn").onclick = () => {
+      const targetId = document.getElementById("phoneIdInput").value.trim();
+      if (!targetId) {
+        log("ENTER PHONE ID FIRST");
+        return;
+      }
+      localStorage.setItem("spike_phone_id", targetId);
 
-        try {
-          const capChar = await service.getCharacteristic("c5f50003-8280-46da-89f4-6d8051e4aeef");
-          const capVal = await capChar.readValue();
-          maxBleWriteSize = capVal.getUint16(0, true);
-        } catch (_) {
-          maxBleWriteSize = 20;
+      if (!peer) {
+        peer = new Peer();
+        peer.on("open", () => connectRelay(targetId));
+        peer.on("error", (err) => log("NET ERR: " + err.type));
+      } else {
+        connectRelay(targetId);
+      }
+    };
+
+    function connectRelay(targetId) {
+      document.getElementById("status").textContent = "SYS: CONNECTING...";
+      log("OPENING VIDEO + CONTROL RELAY...");
+
+      // 1. Control DataChannel
+      if (dataConn) dataConn.close();
+      dataConn = peer.connect(targetId, { reliable: false });
+      dataConn.on("open", () => {
+        document.getElementById("status").textContent = "SYS: RELAY LIVE";
+        document.getElementById("linkBtn").classList.add("active");
+        log("BOT LINKED — USE WASD TO DRIVE | Z = LIMIT");
+      });
+      dataConn.on("data", (msg) => {
+        if (typeof msg === "string") handleTelemetry(msg.trim());
+      });
+      dataConn.on("close", () => {
+        document.getElementById("status").textContent = "SYS: DISCONNECTED";
+        document.getElementById("linkBtn").classList.remove("active");
+        currentMph = 0;
+        log("RELAY CLOSED");
+      });
+
+      // 2. Video + Audio Call
+      if (mediaCall) mediaCall.close();
+      const canvas = document.createElement("canvas");
+      canvas.width = 1; canvas.height = 1;
+      const dummyStream = canvas.captureStream(1);
+
+      mediaCall = peer.call(targetId, dummyStream);
+      mediaCall.on("stream", (remoteStream) => {
+        remoteVideo.srcObject = remoteStream;
+        remoteVideo.play().catch(() => {});
+      });
+    }
+
+    document.getElementById("muteBtn").onclick = () => {
+      remoteVideo.muted = !remoteVideo.muted;
+      const btn = document.getElementById("muteBtn");
+      btn.textContent = remoteVideo.muted ? "AUDIO: MUTED" : "AUDIO: ON";
+      btn.classList.toggle("active", remoteVideo.muted);
+    };
+
+    function cycleSpeedLimit() {
+      limitIdx = (limitIdx + 1) % SPEED_LIMITS.length;
+      const limitMph = SPEED_LIMITS[limitIdx];
+      document.getElementById("limitBtn").textContent = `LIMIT [Z]: ${limitMph} MPH`;
+      document.getElementById("limitBadge").textContent = `CAP: ${limitMph} MPH`;
+      log(`SPEED LIMIT SET: ${limitMph} MPH`);
+    }
+    document.getElementById("limitBtn").onclick = cycleSpeedLimit;
+
+    function handleTelemetry(line) {
+      if (!line.startsWith("S:")) return;
+      const parts = line.slice(2).split(",");
+      if (parts.length < 3) return;
+
+      const power = parseInt(parts[0], 10) || 0;
+      const actualSteer = parseInt(parts[1], 10) || 0;
+      const motorRpm = parseInt(parts[2], 10) || 0;
+      currentMph = motorRpm * RPM_TO_MPH;
+
+      document.getElementById("hudMph").textContent = currentMph.toFixed(1);
+      const mphPct = Math.min(100, Math.round((currentMph / MAX_DISPLAY_MPH) * 100));
+      const mphBar = document.getElementById("mphBar");
+      mphBar.style.width = `${mphPct}%`;
+      mphBar.style.background = mphPct > 80 ? "var(--alert)" : (mphPct > 55 ? "var(--warn)" : "var(--hud)");
+
+      document.getElementById("hudPower").textContent = `${power}%`;
+      const powerBar = document.getElementById("powerBar");
+      powerBar.style.width = `${Math.abs(power)}%`;
+      powerBar.style.background = power < 0 ? "var(--warn)" : "var(--hud)";
+
+      document.getElementById("hudSteer").textContent = `${actualSteer}°`;
+      document.getElementById("steerMarker").style.left = `${50 + (actualSteer / 90) * 48}%`;
+    }
+
+    function updateKeyCaps() {
+      document.getElementById("capW").classList.toggle("pressed", !!keysDown["KeyW"]);
+      document.getElementById("capA").classList.toggle("pressed", !!keysDown["KeyA"]);
+      document.getElementById("capS").classList.toggle("pressed", !!keysDown["KeyS"]);
+      document.getElementById("capD").classList.toggle("pressed", !!keysDown["KeyD"]);
+    }
+
+    window.addEventListener("keydown", (e) => {
+      if (document.activeElement.tagName === "INPUT") return;
+      if (e.code === "KeyZ" && !keysDown["KeyZ"]) {
+        keysDown["KeyZ"] = true;
+        cycleSpeedLimit();
+      }
+      if (["KeyW", "KeyA", "KeyS", "KeyD"].includes(e.code)) {
+        keysDown[e.code] = true;
+        updateKeyCaps();
+      }
+    });
+
+    window.addEventListener("keyup", (e) => {
+      if (e.code === "KeyZ") keysDown["KeyZ"] = false;
+      if (["KeyW", "KeyA", "KeyS", "KeyD"].includes(e.code)) {
+        keysDown[e.code] = false;
+        updateKeyCaps();
+      }
+    });
+
+    window.addEventListener("blur", () => {
+      keysDown = {};
+      updateKeyCaps();
+    });
+
+    setInterval(() => {
+      if (!dataConn || !dataConn.open) return;
+
+      const limitMph = SPEED_LIMITS[limitIdx];
+      let power = 0;
+
+      if (keysDown["KeyW"] && !keysDown["KeyS"]) {
+        if (currentMph < limitMph - 0.1) {
+          power = 100;
+        } else if (currentMph >= limitMph) {
+          power = 0;
+        } else {
+          power = Math.round(((limitMph - currentMph) / 0.1) * 100);
         }
-
-        // Forward telemetry from hub straight to spike.html over PeerJS
-        await pbChar.startNotifications();
-        pbChar.addEventListener("characteristicvaluechanged", (e) => {
-          const data = new Uint8Array(e.target.value.buffer);
-          if (data[0] === 0x01) {
-            rxBuffer += new TextDecoder().decode(data.slice(1));
-            const lines = rxBuffer.split("\n");
-            rxBuffer = lines.pop();
-            lines.forEach(l => {
-              const trimmed = l.trim();
-              if (trimmed.startsWith("S:") && dataConn && dataConn.open) {
-                dataConn.send(trimmed);
-              }
-            });
-          }
-        });
-
-        document.getElementById("bleStatus").textContent = "BLE: HUB LINKED";
-        document.getElementById("hubBtn").classList.add("active");
-      } catch (e) {
-        document.getElementById("bleStatus").textContent = "BLE ERR: " + e.message;
+      } else if (keysDown["KeyS"] && !keysDown["KeyW"]) {
+        if (currentMph < limitMph - 0.1) {
+          power = -100;
+        } else if (currentMph >= limitMph) {
+          power = 0;
+        } else {
+          power = -Math.round(((limitMph - currentMph) / 0.1) * 100);
+        }
       }
-    };
 
-    // 2. Arm Hub
-    document.getElementById("armBtn").onclick = async () => {
-      if (!pbChar) return;
-      await writePybricks([0x01, 0x00]);
-      document.getElementById("bleStatus").textContent = "BLE: HUB ARMED & READY";
-      document.getElementById("armBtn").classList.remove("warn");
-      document.getElementById("armBtn").classList.add("active");
-    };
+      let angle = 0;
+      if (keysDown["KeyA"]) angle -= 90;
+      if (keysDown["KeyD"]) angle += 90;
 
-    // 3. Start Camera, Mic & PeerJS Relay
-    document.getElementById("startBtn").onclick = async () => {
-      try {
-        localStream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: { ideal: "environment" }, width: { ideal: 640 }, height: { ideal: 480 } },
-          audio: true
-        });
-        document.getElementById("localVideo").srcObject = localStream;
-        document.getElementById("startBtn").classList.add("active");
-        document.getElementById("netStatus").textContent = "NET: LINKING PEERJS...";
-
-        peer = new Peer(shortId);
-        peer.on("open", (id) => {
-          document.getElementById("myId").textContent = id;
-          document.getElementById("netStatus").textContent = "NET: READY — ENTER ID IN spike.html";
-        });
-
-        // Handle incoming Video/Audio call
-        peer.on("call", (call) => {
-          call.answer(localStream);
-          document.getElementById("netStatus").textContent = "NET: VIDEO & AUDIO LIVE";
-        });
-
-        // Handle incoming Control DataChannel (power,angle\n -> BLE)
-        peer.on("connection", (conn) => {
-          dataConn = conn;
-          conn.on("open", () => {
-            document.getElementById("netStatus").textContent = "NET: FPV + CONTROL RELAY LIVE";
-          });
-          conn.on("data", async (msg) => {
-            if (typeof msg === "string" && msg.startsWith("CMD:")) {
-              const cmd = msg.slice(4); // e.g. "100,0"
-              document.getElementById("lastCmd").textContent = "CMD: " + cmd;
-              const encoded = new TextEncoder().encode(cmd + "\n");
-              await writePybricks([0x06, ...encoded]);
-            }
-          });
-          conn.on("close", async () => {
-            document.getElementById("netStatus").textContent = "NET: CONTROL DISCONNECTED (STOPPING)";
-            const stopEnc = new TextEncoder().encode("0,0\n");
-            await writePybricks([0x06, ...stopEnc]);
-          });
-        });
-
-        peer.on("error", (err) => {
-          document.getElementById("netStatus").textContent = "NET ERR: " + err.type;
-        });
-      } catch (e) {
-        document.getElementById("netStatus").textContent = "CAM ERR: " + e.message;
+      const now = performance.now();
+      const key = `${power},${angle}`;
+      if (key !== lastSent || now - lastSendTime >= 100) {
+        lastSent = key;
+        lastSendTime = now;
+        dataConn.send(`CMD:${key}`);
       }
-    };
+    }, 30);
   </script>
 </body>
 </html>
