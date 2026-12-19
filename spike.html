@@ -48,7 +48,7 @@
       flex-wrap: nowrap;
     }
     input[type="text"] {
-      font-family: inherit; font-size: 12px; padding: 6px 8px; width: 110px;
+      font-family: inherit; font-size: 12px; padding: 6px 8px; width: 105px;
       background: rgba(0, 25, 10, 0.9); color: var(--hud);
       border: 1px solid var(--hud-dim); outline: none;
     }
@@ -145,8 +145,9 @@
 
   <div class="top-bar">
     <input type="text" id="phoneIdInput" placeholder="spike-XXXX" />
-    <button id="linkBtn">LINK BOT (RELAY)</button>
+    <button id="linkBtn">LINK BOT</button>
     <button id="limitBtn" class="warn">LIMIT [Z]: 4 MPH</button>
+    <button id="lidBtn">LID [L]: CLOSED</button>
     <button id="rotBtn">ROT: 0°</button>
     <button id="spkBtn" class="warn">SPK: ON</button>
     <button id="micBtn" class="warn">MIC: ON</button>
@@ -173,6 +174,11 @@
     </div>
     <div class="steer-track"><div id="steerMarker"></div></div>
 
+    <div class="readout-row">
+      <span>LID (PORT E)</span>
+      <span class="big-val" id="hudLid">CLOSED</span>
+    </div>
+
     <div class="wasd-grid">
       <div class="key-spacer"></div>
       <div class="key-cap" id="capW">W</div>
@@ -185,7 +191,7 @@
 
   <div class="bottom-bar">
     <span id="status">SYS: DISCONNECTED</span>
-    <span id="log">W/S = DRIVE | A/D = STEER | Z = SPEED LIMIT</span>
+    <span id="log">W/S = DRIVE | A/D = STEER | Z = LIMIT | L = LID</span>
   </div>
 
   <script>
@@ -199,6 +205,9 @@
     const SPEED_LIMITS = [1, 2, 3, 4];
     let limitIdx = 3;
     let currentMph = 0;
+
+    // --- Port E Lid State (0 = closed, 1 = open) ---
+    let lidOpen = false;
 
     let keysDown = {};
     let lastSent = "";
@@ -231,6 +240,16 @@
       document.getElementById("log").textContent = msg;
     }
 
+    function toggleLid() {
+      lidOpen = !lidOpen;
+      const btn = document.getElementById("lidBtn");
+      btn.textContent = lidOpen ? "LID [L]: OPEN" : "LID [L]: CLOSED";
+      btn.classList.toggle("active", lidOpen);
+      document.getElementById("hudLid").textContent = lidOpen ? "OPEN" : "CLOSED";
+      log(lidOpen ? "LID OPENING (-180°)" : "LID CLOSING (0°)");
+    }
+    document.getElementById("lidBtn").onclick = toggleLid;
+
     const savedId = localStorage.getItem("spike_phone_id");
     if (savedId) document.getElementById("phoneIdInput").value = savedId;
 
@@ -242,7 +261,6 @@
       }
       localStorage.setItem("spike_phone_id", targetId);
 
-      // Grab Chromebook microphone for 2-way intercom audio
       if (!localMicStream) {
         try {
           localMicStream = await navigator.mediaDevices.getUserMedia({
@@ -267,13 +285,12 @@
       document.getElementById("status").textContent = "SYS: CONNECTING...";
       log("OPENING VIDEO + 2-WAY AUDIO + RELAY...");
 
-      // 1. Control DataChannel
       if (dataConn) dataConn.close();
       dataConn = peer.connect(targetId, { reliable: false });
       dataConn.on("open", () => {
         document.getElementById("status").textContent = "SYS: RELAY LIVE";
         document.getElementById("linkBtn").classList.add("active");
-        log("BOT LINKED — USE WASD TO DRIVE | Z = LIMIT");
+        log("BOT LINKED — WASD = DRIVE | Z = LIMIT | L = LID");
       });
       dataConn.on("data", (msg) => {
         if (typeof msg === "string") handleTelemetry(msg.trim());
@@ -285,7 +302,6 @@
         log("RELAY CLOSED");
       });
 
-      // 2. Build outgoing stream with dummy video + real Chromebook mic audio
       if (mediaCall) mediaCall.close();
       const canvas = document.createElement("canvas");
       canvas.width = 1; canvas.height = 1;
@@ -304,7 +320,6 @@
       });
     }
 
-    // Speaker mute toggle (Phone -> Chromebook)
     document.getElementById("spkBtn").onclick = () => {
       remoteVideo.muted = !remoteVideo.muted;
       const btn = document.getElementById("spkBtn");
@@ -312,7 +327,6 @@
       btn.classList.toggle("active", remoteVideo.muted);
     };
 
-    // Mic mute toggle (Chromebook -> Phone)
     document.getElementById("micBtn").onclick = () => {
       if (!localMicStream) {
         log("NO MIC CONNECTED");
@@ -373,6 +387,10 @@
         keysDown["KeyZ"] = true;
         cycleSpeedLimit();
       }
+      if (e.code === "KeyL" && !keysDown["KeyL"]) {
+        keysDown["KeyL"] = true;
+        toggleLid();
+      }
       if (["KeyW", "KeyA", "KeyS", "KeyD"].includes(e.code)) {
         keysDown[e.code] = true;
         updateKeyCaps();
@@ -381,6 +399,7 @@
 
     window.addEventListener("keyup", (e) => {
       if (e.code === "KeyZ") keysDown["KeyZ"] = false;
+      if (e.code === "KeyL") keysDown["KeyL"] = false;
       if (["KeyW", "KeyA", "KeyS", "KeyD"].includes(e.code)) {
         keysDown[e.code] = false;
         updateKeyCaps();
@@ -420,8 +439,10 @@
       if (keysDown["KeyA"]) angle -= 90;
       if (keysDown["KeyD"]) angle += 90;
 
+      const lidFlag = lidOpen ? 1 : 0;
+
       const now = performance.now();
-      const key = `${power},${angle}`;
+      const key = `${power},${angle},${lidFlag}`;
       if (key !== lastSent || now - lastSendTime >= 100) {
         lastSent = key;
         lastSendTime = now;
